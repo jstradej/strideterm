@@ -186,7 +186,7 @@ export function createUnmergedWorktrees({
     const candidates: Candidate[] = [];
     await mapLimit([...repos.values()], async (repo) => {
       try {
-        const entries = await checkouts(git, repo.dir);
+        const entries = await checkouts(git, repo.dir, true);
         if (!entries.length) return;
         const mainKey = await pathKey(path.basename(repo.common) === ".git" ? path.dirname(repo.common) : repo.common);
         let mainBranch = "";
@@ -238,7 +238,9 @@ export function createUnmergedWorktrees({
         let state: WorktreeBranchStatus["state"];
         // The revisions whose commits `commits` counts.
         let range = [entry.head, "--not", ...targets];
-        if (!commits) {
+        if (!commits && !entry.branch) {
+          state = "unknown";
+        } else if (!commits) {
           state = await containedState(
             git,
             entry.path,
@@ -274,21 +276,22 @@ export function createUnmergedWorktrees({
         const isMain = (await pathKey(path.join(entry.path, ".git"))) === cleanupPathKey(common);
         const lastActivityMs = (await git.getWorktreeLastActivity(entry.path, common, isMain)) || null;
         const id = createHash("sha256")
-          .update(`${cleanupPathKey(common)}\0${entry.branch}`)
+          .update(`${cleanupPathKey(common)}\0${entry.branch || cleanupPathKey(entry.path)}`)
           .digest("hex")
           .slice(0, 16);
         const latestCommits = commits ? await subjects(entry.path, range, name) : undefined;
         read.push({
           owners,
           own,
-          inside,
+          // The sidebar describes a branch, and there is none here.
+          inside: entry.branch ? inside : [],
           status: { branch: entry.branch, baseBranch, state, commits, dirtyCount, linked: !isMain },
           row: {
             id,
             workspaceId: own[0] || "",
             ownerWorkspaceId: owners[0],
             repository: name,
-            branch: entry.branch,
+            branch: entry.branch || `detached ${entry.head.slice(0, 7)}`,
             baseBranch,
             commits,
             dirtyCount,

@@ -232,11 +232,18 @@ async function classify(
   targetRefs: string[],
   counts: Counts[],
   local: boolean,
-): Promise<Pick<WorktreeStatus, "state" | "ahead" | "behind" | "reason" | "fastForward">> {
+): Promise<Pick<WorktreeStatus, "state" | "ahead" | "behind" | "reason" | "fastForward" | "inLocalTarget">> {
   const contained = counts.find((count) => count.ahead === 0);
   if (contained) {
     const found = await containedState(git, root, ref, head, targets, targetRefs);
-    return { ...found, ahead: 0, behind: contained.behind, fastForward: false };
+    return {
+      ...found,
+      ahead: 0,
+      behind: contained.behind,
+      fastForward: false,
+      // With a local target `targets[0]` is it, the only one a cleanup compares with.
+      ...(found.state === "merged" ? { inLocalTarget: local && counts[0].ahead === 0 } : {}),
+    };
   }
   const found = await findIntegration(git, root, targets, head);
   if ("index" in found) return { state: "integrated", ...counts[found.index], fastForward: false };

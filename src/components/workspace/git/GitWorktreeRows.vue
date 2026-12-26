@@ -266,7 +266,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   merge: [target: string, branch: string];
   cleanup: [target: string];
-  remove: [entry: { path: string; branch?: string; branchMerged: boolean }];
+  remove: [entry: { path: string; branch?: string; branchMerged: boolean; dirtyCount: number | null }];
 }>();
 
 const appStore = useAppStore();
@@ -338,9 +338,11 @@ onUnmounted(() => {
 // ── Rows ──
 const statuses = computed(() => new Map((report.value?.rows || []).map((row) => [pathKey(row.path), row])));
 
+// Without case also on macOS, where Git and the workspace may spell one folder differently.
+const workspaceKey = (path: string) => pathKey(path).toLowerCase();
 const workspaceIdsByPath = computed(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  () => new Map(props.workspaces.map((ws: any) => [String(ws.cwd || "").toLowerCase(), ws.id as string])),
+  () => new Map(props.workspaces.map((ws: any) => [workspaceKey(String(ws.cwd || "")), ws.id as string])),
 );
 
 const commits = (count: number) => `${count} ${count === 1 ? "commit" : "commits"}`;
@@ -409,7 +411,7 @@ function toRow(entry: WorktreeEntry) {
     dirtyTitle,
     activityMs,
     activityTitle: `${useActivity ? "Last activity" : "Last commit"} at ${formatAbsolute(activityMs)}`,
-    workspaceId: workspaceIdsByPath.value.get(entry.path.toLowerCase()) || "",
+    workspaceId: workspaceIdsByPath.value.get(workspaceKey(entry.path)) || "",
   };
 }
 
@@ -441,11 +443,17 @@ const groups = computed(() => {
 });
 
 const notMerged = computed(() => rows.value.filter((row) => row.group === "unmerged").length);
-// Only what cleanup would offer: an ancestor of the target with nothing uncommitted.
+// Only what cleanup would offer: an ancestor of the local target with nothing uncommitted. An older host does not say
+// which target contains the branch.
 const readyToCleanUp = computed(
   () =>
     rows.value.filter(
-      ({ entry, status }) => status?.state === "merged" && status.dirtyCount === 0 && !entry.isCurrent && !entry.locked,
+      ({ entry, status }) =>
+        status?.state === "merged" &&
+        status.inLocalTarget !== false &&
+        status.dirtyCount === 0 &&
+        !entry.isCurrent &&
+        !entry.locked,
     ).length,
 );
 
@@ -564,9 +572,13 @@ async function onPush(row: Row) {
 }
 
 function onDelete(row: Row) {
-  // Only a merged branch is an ancestor `git branch -d` accepts.
-  const branchMerged = row.status ? row.status.state === "merged" : row.entry.branchMerged === true;
-  emit("remove", { path: row.entry.path, branch: row.entry.branch, branchMerged });
+  const { entry, status } = row;
+  // A branch without commits of its own loses nothing either.
+  const branchMerged = status ? status.state === "merged" || status.state === "empty" : entry.branchMerged === true;
+  // Removing the worktree deletes its uncommitted files. Null when nobody could count them.
+  const counted = entry.dirtyCount || (entry.dirty || entry.dirtyKnown === false ? null : 0);
+  const dirtyCount = status ? status.dirtyCount : counted;
+  emit("remove", { path: entry.path, branch: entry.branch, branchMerged, dirtyCount });
 }
 
 function canPushWorktree(entry: WorktreeEntry) {

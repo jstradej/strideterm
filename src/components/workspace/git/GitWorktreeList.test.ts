@@ -176,7 +176,12 @@ describe("GitWorktreeList rows", () => {
     });
     const remove = vi.spyOn(useGitUiStore(), "confirmRemoveWorktree");
     await (await item(wrapper, "old", "Delete"))!.trigger("click");
-    expect(remove).toHaveBeenCalledWith("ws-1", { worktreePath: "/wt/old", branch: "old", branchMerged: true });
+    expect(remove).toHaveBeenCalledWith("ws-1", {
+      worktreePath: "/wt/old",
+      branch: "old",
+      branchMerged: true,
+      dirtyCount: 0,
+    });
   });
 
   test("does not call an unscanned worktree clean", () => {
@@ -296,6 +301,14 @@ describe("GitWorktreeList merge status", () => {
     expect(wrapper.text()).toContain("Detached HEAD");
     expect(wrapper.get('[data-group="done"]').text()).toContain("4 dirty");
     expect(wrapper.get('[data-group="unmerged"] .worktree-row__branch').text()).toBe("behind");
+  });
+
+  test("does not offer to clean up a branch merged only on the remote", async () => {
+    const rows = [row("done", { state: "merged", ahead: 0, inLocalTarget: false })];
+    const wrapper = await mountStatuses({
+      gitWorktreeStatuses: vi.fn().mockResolvedValue({ targetBranch: "main", rows }),
+    });
+    expect(wrapper.text()).toContain("0 ready to clean up");
   });
 
   test("labels a linked worktree on the target branch and does not count it", async () => {
@@ -538,18 +551,35 @@ describe("GitWorktreeList merge status", () => {
   });
 
   test.each([
-    ["done", true],
-    ["picked", false],
-  ])("tells Delete whether %s is an ancestor of the target", async (branch, branchMerged) => {
+    ["done", true, 0],
+    ["picked", false, 0],
+    // No commits of its own, so none that are not merged.
+    ["fresh", true, 0],
+    ["messy", true, 4],
+    ["unread", true, null],
+  ])("tells Delete what removing %s loses", async (branch, branchMerged, dirtyCount) => {
     const wrapper = await mountStatuses();
     const remove = vi.spyOn(useGitUiStore(), "confirmRemoveWorktree");
     await (await item(wrapper, branch, "Delete"))!.trigger("click");
-    expect(remove).toHaveBeenCalledWith("ws-1", { worktreePath: `/wt/${branch}`, branch, branchMerged });
+    expect(remove).toHaveBeenCalledWith("ws-1", {
+      worktreePath: `/wt/${branch}`,
+      branch,
+      branchMerged,
+      dirtyCount,
+    });
   });
 });
 
 describe("GitWorktreeList open and push failures", () => {
   const props = { workspaces: [{ id: "ws-old", cwd: "/wt/old" }] };
+
+  test("finds the workspace of a Windows worktree written with other separators", () => {
+    const wrapper = mountList({
+      snapshot: makeSnapshot([{ path: "C:/Repo/tree/old", branch: "old" }]),
+      workspaces: [{ id: "ws-old", cwd: "c:\\repo\\tree\\old" }],
+    });
+    expect(buttons(wrapper, "Open")).toHaveLength(1);
+  });
 
   test("opens the worktree's workspace from the row", async () => {
     const wrapper = mountList(props);

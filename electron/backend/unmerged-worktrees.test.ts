@@ -121,6 +121,21 @@ describe("unmerged worktrees against local Git", () => {
     expect(await rows()).toEqual([]);
   });
 
+  test("lists work on a detached HEAD, but gives its workspace no branch status", async () => {
+    const dir = worktree("moved");
+    run(dir, "checkout", "-q", "--detach");
+    commit(dir, "loose", "loose work");
+    const other = worktree("clean");
+    run(other, "checkout", "-q", "--detach");
+    workspaces.push({ id: "loose", cwd: dir });
+    const result = await service().read("win");
+    expect(result.failed).toBe(0);
+    expect(result.rows).toMatchObject([
+      { workspaceId: "loose", branch: `detached ${run(dir, "rev-parse", "--short=7", "HEAD").trim()}`, commits: 1 },
+    ]);
+    expect(result.statuses?.map((status) => status.workspaceId)).not.toContain("loose");
+  });
+
   test("a conflicting branch stays", async () => {
     worktree("conflict", ["same"]);
     commit(root, "same", "other");

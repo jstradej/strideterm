@@ -8,7 +8,8 @@ type Runner = Pick<GitManager, "execGit">;
 export type Checkout = Pick<WorktreeRow, "branch" | "head" | "path"> & { locked?: boolean };
 const text = async (git: Runner, cwd: string, ...args: string[]) => (await git.execGit(cwd, args)).stdout;
 
-export async function checkouts(git: Runner, root: string): Promise<Checkout[]> {
+/** Checkouts of a branch; with `detached` also those on a bare commit, whose `branch` is empty. */
+export async function checkouts(git: Runner, root: string, detached = false): Promise<Checkout[]> {
   const list = await text(git, root, "worktree", "list", "--porcelain", "-z");
   const rows: Checkout[] = [];
   for (const record of list.split("\0\0")) {
@@ -17,14 +18,14 @@ export async function checkouts(git: Runner, root: string): Promise<Checkout[]> 
     const head = fields.find((f) => f.startsWith("HEAD "))?.slice(5);
     const cwd = fields[0]?.slice("worktree ".length);
     if (
-      branch &&
+      (branch || (detached && fields.includes("detached"))) &&
       head &&
       /^(?:[\da-f]{40}|[\da-f]{64})$/.test(head) &&
       cwd &&
       !fields.some((f) => f.startsWith("prunable"))
     ) {
       rows.push({
-        branch,
+        branch: branch || "",
         head,
         path: cwd,
         ...(fields.some((f) => f === "locked" || f.startsWith("locked ")) ? { locked: true } : {}),

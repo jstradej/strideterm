@@ -11,6 +11,8 @@ export interface WorktreeStatus {
   lastCommitAt: number | null;
   /** Uncommitted files, counted as the Git snapshot counts them; null when not read. */
   dirtyCount: number | null;
+  /** Merged, and into the local target rather than only its remote-tracking branch. Absent on an older host. */
+  inLocalTarget?: boolean;
   /** Unmerged and the local target is an ancestor, so the target can be fast-forwarded to it. */
   fastForward: boolean;
   /**

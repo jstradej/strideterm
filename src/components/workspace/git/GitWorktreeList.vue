@@ -353,6 +353,7 @@ function onDeleteWorktree(entry: any) {
     worktreePath: entry.path,
     branch: entry.branch || "unknown",
     branchMerged: entry.branchMerged === true,
+    dirtyCount: entry.dirtyCount,
   });
 }
 </script>

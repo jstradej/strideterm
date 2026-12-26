@@ -1668,6 +1668,19 @@ describe("git-ui history refresh token", () => {
     expect(store.get("ws1").historyRefreshToken).toBe(1);
   });
 
+  test("removing a worktree says how many uncommitted files it deletes", () => {
+    const store = useGitUiStore();
+    const target = { worktreePath: "/wt/a", branch: "a", branchMerged: true };
+    const ask = (dirtyCount?: number | null) => {
+      store.confirmRemoveWorktree("wa", { ...target, dirtyCount });
+      return store.get("wa").pendingAction as unknown as { severity: string; body: string };
+    };
+    expect(ask(0)).toMatchObject({ severity: "warn", body: expect.not.stringContaining("uncommitted") });
+    expect(ask()).toMatchObject({ severity: "warn" });
+    expect(ask(2)).toMatchObject({ severity: "danger", body: expect.stringContaining("2 uncommitted files") });
+    expect(ask(null)).toMatchObject({ severity: "danger", body: expect.stringContaining("could not be checked") });
+  });
+
   test("bumpHistoryRefresh increments per workspace", () => {
     const store = useGitUiStore();
     expect(store.get("wa").historyRefreshToken).toBeUndefined();

@@ -66,7 +66,7 @@ describe("worktree status against local Git", () => {
     expect(targetBranch).toBe("main");
     expect(byBranch.untouched).toMatchObject({ state: "empty", ahead: 0, behind: 2 });
     expect(byBranch.forwarded).toMatchObject({ state: "empty", ahead: 0, behind: 0 });
-    expect(byBranch.merged).toMatchObject({ state: "merged", ahead: 0, behind: 1 });
+    expect(byBranch.merged).toMatchObject({ state: "merged", ahead: 0, behind: 1, inLocalTarget: true });
     expect(byBranch.open).toMatchObject({ state: "unmerged", ahead: 1, behind: 1 });
     expect(byBranch.open.lastCommitAt).toBe(Number(run(root, "log", "-1", "--format=%ct", "open")) * 1000);
   });
@@ -147,7 +147,7 @@ describe("worktree status against local Git", () => {
 
     const { byBranch } = await read();
 
-    expect(byBranch["remote-only"]).toMatchObject({ state: "merged", ahead: 0 });
+    expect(byBranch["remote-only"]).toMatchObject({ state: "merged", ahead: 0, inLocalTarget: false });
     expect(byBranch.fresh.state).toBe("empty");
   });
 

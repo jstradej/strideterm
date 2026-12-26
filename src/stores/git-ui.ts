@@ -880,13 +880,31 @@ export const useGitUiStore = defineStore("git-ui", () => {
 
   function confirmRemoveWorktree(
     workspaceId: string,
-    { worktreePath, branch, branchMerged }: { worktreePath: string; branch: string; branchMerged: boolean },
+    {
+      worktreePath,
+      branch,
+      branchMerged,
+      dirtyCount = 0,
+    }: {
+      worktreePath: string;
+      branch: string;
+      branchMerged: boolean;
+      /** Uncommitted files the removal deletes; null when they could not be counted. */
+      dirtyCount?: number | null;
+    },
     snapshot: GitSnapshot | null = null,
   ): void {
-    const severity = branchMerged ? "warn" : "danger";
-    const body = branchMerged
+    const severity = branchMerged && dirtyCount === 0 ? "warn" : "danger";
+    const kept = branchMerged
       ? `Remove worktree at \`${worktreePath}\`? Branch \`${branch}\` will be kept.`
       : `Remove worktree at \`${worktreePath}\`? Branch \`${branch}\` has unmerged commits and will be kept.`;
+    const lost =
+      dirtyCount === null
+        ? " Uncommitted changes could not be checked; any in this worktree will be deleted."
+        : dirtyCount
+          ? ` ${dirtyCount} uncommitted ${dirtyCount === 1 ? "file" : "files"} in this worktree will be lost.`
+          : "";
+    const body = kept + lost;
     setPendingDestructiveAction(
       workspaceId,
       buildDestructiveConfirm({

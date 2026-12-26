@@ -486,6 +486,31 @@ describe("buildWorkspaceCards GitLab", () => {
   });
 });
 
+describe("buildWorkspaceCards merged worktree", () => {
+  test.each([
+    [0, 0, "completed"],
+    [0, 2, null],
+    [2, 0, null],
+  ])("with %i files in the snapshot and %i in the later check", (snapshotCount, checkedCount, prStatus) => {
+    const [card] = buildWorkspaceCards({
+      workspaces: [{ id: "w", name: "w", kind: "terminal", panels: [] } as unknown as WorkspaceState],
+      activeWorkspaceId: "",
+      getGitSnapshot: () => ({ available: true, branch: "done", dirtyCount: snapshotCount }) as never,
+      getWorkspaceAttention: () => null,
+      getBranchStatus: () => ({
+        workspaceId: "w",
+        branch: "done",
+        baseBranch: "main",
+        state: "merged",
+        commits: 0,
+        dirtyCount: checkedCount,
+        linked: true,
+      }),
+    });
+    expect(card.prStatus).toBe(prStatus);
+  });
+});
+
 describe("buildWorkspaceCards groups", () => {
   const base = { color: "#fff", icon: "x", profileId: "default", panels: [] };
   const build = (workspaces: unknown[], activeWorkspaceId = "") =>
