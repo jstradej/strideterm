@@ -83,6 +83,7 @@ function makeRuntime() {
       calls.push({ name: "activateProfileForRemoteClient", args: [sessionId, profileId] });
       registry.activateProfile(sessionId, profileId, payload.appState);
     },
+    getIssueConnectionsForRemote: () => ({ github: [], gitlab: [], settings: { github: [], gitlab: [] } }),
   };
   const runtime = new Proxy(base, {
     get(target, prop) {

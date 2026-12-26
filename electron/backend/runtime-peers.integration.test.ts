@@ -88,6 +88,7 @@ function makeHostRuntime() {
     isReviewAgentPreparationSessionId: () => false,
     activateProfileForRemoteClient: (sessionId: string, profileId: string, registry: RemoteClientRegistry) =>
       registry.activateProfile(sessionId, profileId, payload.appState),
+    getIssueConnectionsForRemote: () => ({ github: [], gitlab: [], settings: { github: [], gitlab: [] } }),
   };
   const runtime = new Proxy(base, {
     get(target, prop) {
