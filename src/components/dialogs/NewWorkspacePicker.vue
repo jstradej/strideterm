@@ -17,7 +17,7 @@
       <p v-if="reviewTemplate.unsupported.length">
         Omitted settings include {{ reviewTemplate.unsupported.join(", ") }}.
       </p>
-      <label
+      <label class="check-label"
         ><input v-model="allowStartup" type="checkbox" /> Start reviewed commands automatically when the workspace
         opens</label
       >

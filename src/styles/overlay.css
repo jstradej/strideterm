@@ -78,6 +78,30 @@
   padding: 20px;
 }
 
+/* Text without a rule of its own would take the browser's 16px and outgrow everything around it.
+   `:where` adds no specificity, so any rule of a dialog still wins. */
+:where(.dialog) {
+  font-size: var(--font-size-body);
+}
+
+:where(.dialog h2) {
+  font-size: 24px;
+}
+
+:where(.dialog small) {
+  font-size: var(--font-size-caption);
+}
+
+.form__hint {
+  color: var(--muted);
+  font-size: var(--font-size-caption);
+  line-height: 1.4;
+}
+
+.form__hint--error {
+  color: var(--danger-fg);
+}
+
 .form,
 .panel-editor,
 .panel-card,

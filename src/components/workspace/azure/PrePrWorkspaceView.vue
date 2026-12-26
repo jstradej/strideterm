@@ -431,7 +431,7 @@
               rows="4"
             ></textarea>
           </label>
-          <label class="git-pr-form__field" style="flex-direction: row; align-items: center; gap: 8px">
+          <label class="check-label">
             <input v-model="prFormDraft" type="checkbox" />
             <span>Create as draft</span>
           </label>

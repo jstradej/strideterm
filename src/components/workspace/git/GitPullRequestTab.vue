@@ -346,7 +346,7 @@
             {{ remoteBranchesError }}
           </p>
           <section v-if="jiraLinkIssues.length" class="git-pr-jira-link">
-            <label v-if="canCreateJiraLink" class="git-pr-jira-check"
+            <label v-if="canCreateJiraLink" class="git-pr-jira-check check-label"
               ><input v-model="addJiraLink" type="checkbox" /> Add a Jira link after the {{ prNounShort }} is
               created</label
             >

@@ -12,7 +12,7 @@
     </p>
     <form class="form" @submit.prevent="onPrimary">
       <fieldset class="jira-update-dialog__actions" :disabled="phase !== 'edit'">
-        <label class="jira-update-dialog__check"> <input v-model="withComment" type="checkbox" /> Add a comment </label>
+        <label class="check-label"> <input v-model="withComment" type="checkbox" /> Add a comment </label>
         <textarea
           v-if="withComment"
           v-model="comment"
@@ -20,7 +20,7 @@
           aria-label="Comment for the Jira issue"
           class="jira-update-dialog__comment"
         />
-        <label class="jira-update-dialog__check">
+        <label class="check-label">
           <input v-model="withLink" type="checkbox" /> Link the pull request to the issue
         </label>
         <label>
@@ -309,12 +309,6 @@ function close() {
   margin: 0;
   padding: 0;
   border: 0;
-}
-.jira-update-dialog__check {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
 }
 .jira-update-dialog__comment {
   width: 100%;
