@@ -8,7 +8,7 @@ import { errorMessage } from "../shared/error-message.js";
 import type { GitManager } from "./git-manager.js";
 import { checkouts, repository, type Checkout } from "./worktree-integration.js";
 import { cleanupPathKey } from "./worktree-cleanup.js";
-import { containedState, findIntegration, pickTarget, readRefs } from "./worktree-status.js";
+import { containedState, findIntegration, NO_FETCH, pickTarget, readRefs } from "./worktree-status.js";
 import { getLogger } from "./logger.js";
 
 const log = getLogger("git");
@@ -17,6 +17,8 @@ const log = getLogger("git");
 const WAIT_MS = 6_000;
 const REUSE_MS = 30_000;
 const CONCURRENCY = 4;
+const LATEST_COMMITS = 5;
+const SUBJECT_LIMIT = 200;
 
 interface Dependencies {
   git: Pick<GitManager, "execGit" | "getWorktreeLastActivity" | "gitReadPriority">;
@@ -134,6 +136,23 @@ export function createUnmergedWorktrees({
     return placed;
   }
 
+  /** Commit subjects are the user's own text: they never reach a log, an error included. */
+  async function subjects(cwd: string, range: string[], repository: string): Promise<string[] | undefined> {
+    try {
+      const { stdout } = await git.execGit(
+        cwd,
+        ["log", "--no-merges", "--no-show-signature", `--max-count=${LATEST_COMMITS}`, "--format=%s", ...range, "--"],
+        NO_FETCH,
+      );
+      const found = stdout.split(/\r?\n/).filter(Boolean);
+      return found.length ? found.map((subject) => subject.slice(0, SUBJECT_LIMIT)) : undefined;
+    } catch {
+      // A failed Git error carries its output, so it is not logged either.
+      log.debug("Unmerged worktree commit subjects unavailable", { repository });
+      return undefined;
+    }
+  }
+
   async function check(profileId: string): Promise<Snapshot> {
     let failed = 0;
     const fail = (repo: string, error: unknown) => {
@@ -217,6 +236,8 @@ export function createUnmergedWorktrees({
       try {
         let commits = Number((await run(entry.path, "rev-list", "--count", entry.head, "--not", ...targets)).trim());
         let state: WorktreeBranchStatus["state"];
+        // The revisions whose commits `commits` counts.
+        let range = [entry.head, "--not", ...targets];
         if (!commits) {
           state = await containedState(
             git,
@@ -234,7 +255,15 @@ export function createUnmergedWorktrees({
             const found = await findIntegration(git, entry.path, targets, entry.head);
             state = "index" in found ? "integrated" : "unmerged";
             // As Git > Worktrees counts them: without merge commits and patches a target already has.
-            commits = "index" in found ? 0 : Math.min(commits, ...found.missing.filter(Boolean));
+            if ("index" in found) commits = 0;
+            else {
+              const fewest = Math.min(...found.missing.filter(Boolean));
+              if (fewest <= commits) {
+                commits = fewest;
+                const target = targets[found.missing.indexOf(fewest)];
+                range = ["--cherry-pick", "--right-only", `${target}...${entry.head}`];
+              }
+            }
           } catch {
             state = "unknown";
           }
@@ -248,6 +277,7 @@ export function createUnmergedWorktrees({
           .update(`${cleanupPathKey(common)}\0${entry.branch}`)
           .digest("hex")
           .slice(0, 16);
+        const latestCommits = commits ? await subjects(entry.path, range, name) : undefined;
         read.push({
           owners,
           own,
@@ -263,6 +293,7 @@ export function createUnmergedWorktrees({
             commits,
             dirtyCount,
             lastActivityMs,
+            ...(latestCommits ? { latestCommits } : {}),
           },
         });
       } catch (error) {

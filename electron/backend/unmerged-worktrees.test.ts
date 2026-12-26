@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { AppState } from "../shared/types/state.js";
 import { GitManager } from "./git-manager.js";
 import { createUnmergedWorktrees } from "./unmerged-worktrees.js";
@@ -263,6 +263,52 @@ describe("unmerged worktrees against local Git", () => {
     expect(tab.targetBranch).toBe(expected);
     expect(status).toMatchObject({ baseBranch: expected, state: "unmerged" });
     expect(tab.rows.find((row) => row.branch === "work")!.state).toBe("unmerged");
+  });
+
+  test("names the newest five commits, each subject cut at 200 characters", async () => {
+    const dir = worktree("long", ["1", "2", "3", "4", "5", "6"]);
+    commit(dir, "7", "x".repeat(250));
+
+    const found = (await byBranch()).long;
+
+    expect(found.commits).toBe(7);
+    expect(found.latestCommits).toEqual(["x".repeat(200), "long 6", "long 5", "long 4", "long 3"]);
+  });
+
+  test("names only counted commits: no merge commits and nothing already picked", async () => {
+    const dir = worktree("feature", ["picked", "open"]);
+    commit(root, "elsewhere", "elsewhere");
+    const picked = run(dir, "rev-parse", "HEAD~1");
+    run(dir, "merge", "-q", "--no-ff", "-m", "merge main", "main");
+    run(root, "cherry-pick", picked);
+
+    const found = (await byBranch()).feature;
+
+    expect(found.commits).toBe(1);
+    expect(found.latestCommits).toEqual(["feature open"]);
+  });
+
+  test("keeps the row when its commit subjects cannot be read", async () => {
+    worktree("work", ["a"]);
+    const git = new GitManager();
+    const execGit = git.execGit.bind(git);
+    vi.spyOn(git, "execGit").mockImplementation((cwd, args, options) =>
+      args[0] === "log" && args.includes("--format=%s")
+        ? Promise.reject(new Error("no log"))
+        : execGit(cwd, args, options),
+    );
+
+    const result = await service({ git }).read("win");
+
+    expect(result.failed).toBe(0);
+    expect(result.rows[0]).toMatchObject({ branch: "work", commits: 1 });
+    expect(result.rows[0]).not.toHaveProperty("latestCommits");
+  });
+
+  test("a row with uncommitted changes only has no commit list", async () => {
+    writeFileSync(path.join(worktree("dirty"), "untracked"), "x");
+
+    expect((await byBranch()).dirty).not.toHaveProperty("latestCommits");
   });
 
   test("marks the main checkout on a feature branch as not linked", async () => {

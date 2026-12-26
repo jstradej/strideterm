@@ -14,7 +14,7 @@ type Contained = { state: WorktreeState; reason?: WorktreeStatus["reason"] };
 
 const CACHE_LIMIT = 500;
 // Never let a partial clone fetch blobs from the network for this.
-const NO_FETCH = { extraEnv: { GIT_NO_LAZY_FETCH: "1" } };
+export const NO_FETCH = { extraEnv: { GIT_NO_LAZY_FETCH: "1" } };
 const ROW_CONCURRENCY = 2;
 const STATUS_TIMEOUT_MS = 15_000;
 // Reflog subjects of commits made on the branch itself; merges that fast-forward and resets are not.

@@ -67,7 +67,7 @@ interface WorkspaceAgentActivity {
  * that the native title tooltip becomes a wall of text that browsers truncate
  * inconsistently. ~400 chars + ellipsis is a sweet spot.
  */
-function truncateForTooltip(text: string, limit = 400): string {
+export function truncateForTooltip(text: string, limit = 400): string {
   const trimmed = (text || "").trim();
   if (trimmed.length <= limit) return trimmed;
   return trimmed.slice(0, limit - 1).trimEnd() + "…";

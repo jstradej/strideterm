@@ -10,41 +10,45 @@
     <p v-else-if="!readings.length" class="empty" role="status">
       {{ loading ? "Reading limits…" : "No usage data available." }}
     </p>
-    <div v-for="{ entry, shown, others } in readings" :key="entry.provider" class="reading">
-      <div class="summary">
-        <strong>{{ providerName(entry.provider) }}</strong>
-        <span v-if="shown" class="percent">
-          {{ usageText(shown.window.usedPercent, entry.provider) }}
-          <span v-if="shown.pace" class="pace" :style="{ color: toneColor(shown.tone) }">
-            · {{ PACE_LABEL[shown.pace.state] }}
+    <div v-if="readings.length" class="readings">
+      <div v-for="{ entry, shown, others } in readings" :key="entry.provider" class="reading">
+        <div class="summary">
+          <strong>{{ providerName(entry.provider) }}</strong>
+          <span v-if="shown" class="percent">
+            {{ usageText(shown.window.usedPercent, entry.provider) }}
+            <span v-if="shown.pace" class="pace" :style="{ color: toneColor(shown.tone) }">
+              · {{ PACE_LABEL[shown.pace.state] }}
+            </span>
           </span>
-        </span>
-        <span v-else class="muted">Unavailable</span>
+          <span v-else class="muted">Unavailable</span>
+        </div>
+        <template v-if="shown">
+          <div class="track" role="img" :aria-label="shown.ariaLabel">
+            <div
+              class="fill"
+              :style="{ width: clampPercent(shown.window.usedPercent) + '%', background: toneColor(shown.tone) }"
+            ></div>
+            <span
+              v-if="shown.pace?.elapsedPercent != null"
+              class="even"
+              :style="{ left: clampPercent(shown.pace.elapsedPercent) + '%' }"
+              title="Even pace now"
+            ></span>
+          </div>
+          <div class="meta">
+            <span>{{ shown.displayName }}</span>
+            <span v-if="entry.refreshError">Last reading · {{ formatDuration(now - entry.checkedAt) }} ago</span>
+            <span v-else-if="shown.window.resetsAt">Resets in {{ countdown(shown.window.resetsAt, now) }}</span>
+          </div>
+          <div v-if="others.length" class="meta">
+            <span>{{
+              others
+                .map((item) => `${item.shortName} ${usageText(item.window.usedPercent, entry.provider)}`)
+                .join(" · ")
+            }}</span>
+          </div>
+        </template>
       </div>
-      <template v-if="shown">
-        <div class="track" role="img" :aria-label="shown.ariaLabel">
-          <div
-            class="fill"
-            :style="{ width: clampPercent(shown.window.usedPercent) + '%', background: toneColor(shown.tone) }"
-          ></div>
-          <span
-            v-if="shown.pace?.elapsedPercent != null"
-            class="even"
-            :style="{ left: clampPercent(shown.pace.elapsedPercent) + '%' }"
-            title="Even pace now"
-          ></span>
-        </div>
-        <div class="meta">
-          <span>{{ shown.displayName }}</span>
-          <span v-if="entry.refreshError">Last reading · {{ formatDuration(now - entry.checkedAt) }} ago</span>
-          <span v-else-if="shown.window.resetsAt">Resets in {{ countdown(shown.window.resetsAt, now) }}</span>
-        </div>
-        <div v-if="others.length" class="meta">
-          <span>{{
-            others.map((item) => `${item.shortName} ${usageText(item.window.usedPercent, entry.provider)}`).join(" · ")
-          }}</span>
-        </div>
-      </template>
     </div>
   </section>
 </template>
@@ -96,9 +100,14 @@ const readings = computed(() =>
   font-size: 13px;
   color: var(--muted);
 }
+.readings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  column-gap: 24px;
+}
 .reading {
+  min-width: 0;
   padding: 11px 4px;
-  border-bottom: 1px solid var(--border);
 }
 .summary,
 .meta {

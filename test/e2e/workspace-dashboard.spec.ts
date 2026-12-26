@@ -5,9 +5,24 @@ import { assertNoErrors, openApp } from "./helpers.js";
 type Mock = Awaited<ReturnType<typeof startMockServer>>;
 let mock: Mock;
 let quiet: Mock;
+/** Nothing needs anybody and nothing runs; there are only worktrees, readings and recent workspaces. */
+let calm: Mock;
 
 test.beforeAll(async () => {
   quiet = await startMockServer({ fixture: "multi-workspace" });
+  calm = await startMockServer({
+    fixture: "multi-workspace",
+    patchState(payload) {
+      const fourth = structuredClone(payload.appState.workspaces.at(-1));
+      fourth.id = "ws-docs";
+      fourth.name = "Documentation site with a rather long workspace name";
+      payload.appState.workspaces.push(fourth);
+      payload.appState.profiles[0].workspaceIds.push(fourth.id);
+      payload.appState.workspaces.forEach((workspace: { lastWorkedAt?: string }, index: number) => {
+        workspace.lastWorkedAt = new Date(Date.now() - (index + 1) * 300000).toISOString();
+      });
+    },
+  });
   mock = await startMockServer({
     fixture: "multi-workspace",
     patchState(payload) {
@@ -81,6 +96,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await mock.close();
   await quiet.close();
+  await calm.close();
 });
 
 function unmergedRows(count: number) {
@@ -95,6 +111,8 @@ function unmergedRows(count: number) {
     commits: index + 1,
     dirtyCount: index % 2 ? 3 : 0,
     lastActivityMs: now - (index + 1) * 5 * 86400000,
+    // One row without the list, as an older host sends it.
+    ...(index === 1 ? {} : { latestCommits: [`Add the rate limiter ${index}`, "Cover it with tests"] }),
   }));
 }
 
@@ -119,6 +137,8 @@ async function mockReadings(page: Page, rows: number) {
 
 const dashboard = (page: Page) => page.locator("section.dashboard");
 const region = (page: Page, name: string) => dashboard(page).getByRole("region", { name, exact: true });
+const tile = (page: Page, label: string) => dashboard(page).getByRole("button", { name: new RegExp(`^${label}: `) });
+const below = ["Usage limits", "Continue", "Unmerged worktrees"];
 
 async function openSidebarIfDrawer(page: Page) {
   const menu = page.locator(".mobile-hamburger:visible");
@@ -130,7 +150,7 @@ async function showDashboard(page: Page) {
   await expect(dashboard(page)).toBeVisible();
 }
 async function start(page: Page, width: number, height: number, server: Mock = mock, rows = 8) {
-  await mockReadings(page, server === mock ? rows : 0);
+  await mockReadings(page, server === quiet ? 0 : rows);
   await page.setViewportSize({ width, height });
   await openApp(page, server);
 }
@@ -148,43 +168,52 @@ test.describe("phone and tablet", () => {
     await showDashboard(page);
     await expect(region(page, "Usage limits")).toContainText("87% used");
     await expect(region(page, "Needs you")).toContainText("Frontend App · Claude Code");
+    await tile(page, "To review").click();
+    await expect(region(page, "Ready to review")).toContainText("Infrastructure");
+    await tile(page, "Running").click();
     await expect(region(page, "Running now")).toContainText("Backend API");
     await expect(region(page, "Running now")).toContainText("R2/10");
     await expect(region(page, "Running now")).toContainText("Upgrade the payment client");
-    await expect(region(page, "Ready to review")).toContainText("Infrastructure");
     await expect(region(page, "Unmerged worktrees")).toContainText("1 commit not in master");
-    for (const [width, height] of [
-      [320, 568],
-      [390, 844],
-      [844, 390],
-      [768, 1024],
-      [1024, 768],
-      [1280, 800],
+    for (const [label, name] of [
+      ["Needs you", "needs-open"],
+      ["Running", "running-open"],
     ]) {
-      await page.setViewportSize({ width, height });
-      for (const light of [false, true]) {
-        await setTheme(page, light);
-        await dashboard(page).evaluate((el) => (el.scrollTop = 0));
-        const problems = await dashboard(page).evaluate((el) => {
-          const visible = (node: Element) => node.getClientRects().length > 0;
-          return {
-            overflow: [el, ...el.querySelectorAll("section, button:not(.mobile-hamburger), header, .strip, .board")]
-              .filter((node) => visible(node) && node.scrollWidth > node.clientWidth + 1)
-              .map((node) => node.outerHTML.slice(0, 100)),
-            small: Array.from(el.querySelectorAll<HTMLElement>("button"))
-              .filter((node) => visible(node) && (node.offsetHeight < 44 || node.offsetWidth < 44))
-              .map((node) => node.outerHTML.slice(0, 100)),
-            tileRows: new Set(Array.from(el.querySelectorAll(".tile"), (node) => node.getBoundingClientRect().top))
-              .size,
-          };
-        });
-        expect(problems, `${width}x${height}`).toEqual({ overflow: [], small: [], tileRows: 1 });
-        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-        await page.screenshot({
-          path: testInfo.outputPath(`dashboard-${width}x${height}-${light ? "light" : "dark"}.png`),
-        });
+      await tile(page, label).click();
+      await expect(tile(page, label)).toHaveAttribute("aria-expanded", "true");
+      for (const [width, height] of [
+        [320, 568],
+        [390, 844],
+        [844, 390],
+        [768, 1024],
+        [1024, 768],
+        [1280, 800],
+      ]) {
+        await page.setViewportSize({ width, height });
+        for (const light of [false, true]) {
+          await setTheme(page, light);
+          await dashboard(page).evaluate((el) => (el.scrollTop = 0));
+          const problems = await dashboard(page).evaluate((el) => {
+            const visible = (node: Element) => node.getClientRects().length > 0;
+            return {
+              overflow: [el, ...el.querySelectorAll("section, button:not(.mobile-hamburger), header, .strip, .board")]
+                .filter((node) => visible(node) && node.scrollWidth > node.clientWidth + 1)
+                .map((node) => node.outerHTML.slice(0, 100)),
+              small: Array.from(el.querySelectorAll<HTMLElement>("button"))
+                .filter((node) => visible(node) && (node.offsetHeight < 44 || node.offsetWidth < 44))
+                .map((node) => node.outerHTML.slice(0, 100)),
+              tileRows: new Set(Array.from(el.querySelectorAll(".tile"), (node) => node.getBoundingClientRect().top))
+                .size,
+            };
+          });
+          expect(problems, `${width}x${height}`).toEqual({ overflow: [], small: [], tileRows: 1 });
+          expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+          await page.screenshot({
+            path: testInfo.outputPath(`dashboard-${name}-${width}x${height}-${light ? "light" : "dark"}.png`),
+          });
+        }
+        await region(page, "Continue").getByRole("button").last().click({ trial: true });
       }
-      await region(page, "Continue").getByRole("button").last().click({ trial: true });
     }
     assertNoErrors(page);
   });
@@ -197,6 +226,36 @@ test.describe("phone and tablet", () => {
     await expect(region(page, "Unmerged worktrees").getByRole("heading")).toBeInViewport();
     await dashboard(page).locator(".mobile-hamburger").click();
     await expect(page.locator(".sidebar")).toHaveClass(/sidebar--open/);
+    assertNoErrors(page);
+  });
+
+  test("a number opens its details under the strip, one at a time", async ({ page }) => {
+    await start(page, 390, 700);
+    await showDashboard(page);
+    await expect(tile(page, "Needs you")).toHaveAttribute("aria-expanded", "true");
+    await expect(tile(page, "Unmerged")).not.toHaveAttribute("aria-expanded");
+    await tile(page, "To review").click();
+    await expect(region(page, "Ready to review")).toContainText("Infrastructure");
+    await expect(region(page, "Needs you")).toHaveCount(0);
+    await expect(tile(page, "To review")).toHaveAttribute("aria-expanded", "true");
+    await expect(tile(page, "To review")).toHaveAttribute("aria-controls", "dashboard-detail");
+    await expect(tile(page, "Needs you")).toHaveAttribute("aria-expanded", "false");
+    await tile(page, "To review").click();
+    await expect(region(page, "Ready to review")).toHaveCount(0);
+    await expect(tile(page, "To review")).toHaveAttribute("aria-expanded", "false");
+
+    // Scrolled down, the opened details are brought into view and focus stays on the number.
+    await dashboard(page).evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await tile(page, "Running").click();
+    await expect(region(page, "Running now").getByRole("heading", { level: 2 })).toBeInViewport({ ratio: 1 });
+    await expect(tile(page, "Running")).toBeFocused();
+
+    await dashboard(page).locator(".mobile-hamburger").click();
+    await page.locator('.sidebar .workspace-card[data-workspace-id="ws-frontend"]').click();
+    await expect(dashboard(page)).toHaveCount(0);
+    await showDashboard(page);
+    await expect(region(page, "Running now")).toBeVisible();
+    await expect(region(page, "Needs you")).toHaveCount(0);
     assertNoErrors(page);
   });
 
@@ -230,23 +289,136 @@ test("the status strip does not move between quiet and busy data", async ({ page
       );
   const headings = () =>
     dashboard(page)
-      .locator(".dashboard-section")
+      .locator(".dashboard-section:not(#dashboard-detail)")
       .evaluateAll((all) => all.map((s) => s.ariaLabel));
+  const shots = async (name: string) => {
+    for (const light of [false, true]) {
+      await setTheme(page, light);
+      await page.screenshot({ path: testInfo.outputPath(`dashboard-${name}-${light ? "light" : "dark"}.png`) });
+    }
+    await setTheme(page, false);
+  };
 
   await start(page, 1280, 800, quiet);
   await showDashboard(page);
   await expect(dashboard(page).getByRole("button", { name: "Unmerged: 0" })).toBeVisible();
-  const empty = [await positions(), await headings()];
-  await expect(region(page, "Running now")).toContainText("Nothing is running.");
-  await page.screenshot({ path: testInfo.outputPath("dashboard-quiet.png") });
+  const empty = await positions();
+  expect(await headings()).toEqual(below);
+  await expect(dashboard(page).locator("#dashboard-detail")).toHaveCount(0);
+  await shots("quiet");
+  for (const [label, name, text] of [
+    ["Needs you", "Needs you", "No requests waiting for you."],
+    ["To review", "Ready to review", "No results awaiting review."],
+    ["Running", "Running now", "Nothing is running."],
+  ]) {
+    await tile(page, label).click();
+    await expect(region(page, name)).toContainText(text);
+  }
 
   await page.unrouteAll();
   await mockReadings(page, 8);
   await openApp(page, mock);
   await showDashboard(page);
   await expect(dashboard(page).getByRole("button", { name: "Unmerged: 8" })).toBeVisible();
-  expect([await positions(), await headings()]).toEqual(empty);
+  await expect(region(page, "Needs you")).toContainText("Frontend App · Claude Code");
+  await expect(region(page, "Usage limits")).toContainText("87% used");
+  expect(await positions()).toEqual(empty);
+  expect(await headings()).toEqual(below);
   expect((await positions()).map(([label]) => label)).toEqual(["Needs you", "To review", "Running", "Unmerged"]);
+  await shots("needs-open");
+  await tile(page, "Running").click();
+  await expect(region(page, "Running now")).toContainText("Backend API");
+  await page.mouse.move(0, 0);
+  await shots("running-open");
+  assertNoErrors(page);
+});
+
+test("an alert that arrives later changes the number and opens nothing", async ({ page }) => {
+  const server = await startMockServer({ fixture: "multi-workspace" });
+  try {
+    await start(page, 1280, 800, server);
+    await showDashboard(page);
+    await expect(tile(page, "Needs you")).toHaveAccessibleName("Needs you: 0");
+    const top = () => region(page, "Usage limits").evaluate((el) => el.getBoundingClientRect().top);
+    const before = await top();
+    server.publishAttention("ws-frontend", [
+      {
+        projectId: "ws-frontend",
+        panelId: "panel-claude",
+        sessionId: "ws-frontend:panel-claude",
+        alertId: "late1",
+        kind: "question",
+        message: "Which test suite should I run?",
+        detail: "hook:PermissionRequest",
+        exitCode: null,
+        title: "Claude Code",
+        tier: 1,
+        urgency: "normal",
+        at: new Date().toISOString(),
+      },
+    ]);
+    await expect(tile(page, "Needs you")).toHaveAccessibleName("Needs you: 1");
+    await expect(region(page, "Needs you")).toHaveCount(0);
+    expect(await top()).toBe(before);
+
+    // The next visit opens it, and once it is answered the one after that does not.
+    const revisit = async () => {
+      await page.locator('.sidebar .workspace-card[data-workspace-id="ws-backend"]').click();
+      await expect(dashboard(page)).toHaveCount(0);
+      await showDashboard(page);
+    };
+    await revisit();
+    await expect(region(page, "Needs you")).toContainText("Frontend App");
+    server.publishAttention("ws-frontend", []);
+    await expect(tile(page, "Needs you")).toHaveAccessibleName("Needs you: 0");
+    await expect(region(page, "Needs you")).toContainText("No requests waiting for you.");
+    await revisit();
+    await expect(region(page, "Needs you")).toHaveCount(0);
+    assertNoErrors(page);
+  } finally {
+    // The server waits for the page's sockets, so the page goes first.
+    await page.close();
+    await server.close();
+  }
+});
+
+test("a calm page fills the width from top to bottom", async ({ page }, testInfo) => {
+  await start(page, 1440, 900, calm);
+  await showDashboard(page);
+  const sidebar = 1440 - (await dashboard(page).evaluate((el) => el.clientWidth));
+  await page.setViewportSize({ width: 1100 + sidebar, height: 900 });
+  await expect(region(page, "Unmerged worktrees").locator("li")).toHaveCount(6);
+  await expect(dashboard(page).locator(".reading")).toHaveCount(2);
+  await expect(region(page, "Continue").locator("li")).toHaveCount(4);
+  await expect(dashboard(page).locator("#dashboard-detail")).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath("dashboard-calm.png") });
+  const boxes = (selector: string) =>
+    dashboard(page)
+      .locator(selector)
+      .evaluateAll((all) =>
+        all.map((el) => {
+          const box = el.getBoundingClientRect();
+          return { left: box.left, right: box.right, top: box.top, height: box.height };
+        }),
+      );
+  const distinct = (values: number[]) => new Set(values.map(Math.round)).size;
+  const blocks = await boxes(".strip, .board > .dashboard-section");
+  expect(blocks).toHaveLength(4);
+  expect([distinct(blocks.map((b) => b.left)), distinct(blocks.map((b) => b.right))]).toEqual([1, 1]);
+  expect(distinct((await boxes(".reading")).map((b) => b.top))).toBe(1);
+  expect(distinct((await boxes(".continue li")).map((b) => b.top))).toBe(1);
+  const rows = await boxes(".unmerged .item");
+  expect(Math.max(...rows.map((b) => b.height))).toBeLessThanOrEqual(60);
+  for (const part of [".detail", ".chips", ".age"]) {
+    expect(distinct((await boxes(`.unmerged ${part}`)).map((b) => b.left)), part).toBe(1);
+  }
+  // The narrowest table: chips may wrap inside their column, the row stays compact.
+  for (const width of [700, 800, 900]) {
+    await page.setViewportSize({ width: width + sidebar, height: 900 });
+    const narrow = await boxes(".unmerged .item");
+    expect(Math.max(...narrow.map((b) => b.height)), `${width}px`).toBeLessThanOrEqual(60);
+    await page.screenshot({ path: testInfo.outputPath(`dashboard-calm-${width}.png`), fullPage: true });
+  }
   assertNoErrors(page);
 });
 
@@ -289,6 +461,7 @@ test("the dashboard is a page beside the sidebar and dock, and one click leaves 
   await expect(dashboard(page)).toHaveCount(0);
 
   await showDashboard(page);
+  await tile(page, "Running").click();
   await region(page, "Running now")
     .getByRole("button", { name: /Backend API/ })
     .click();
@@ -353,5 +526,80 @@ test("states of the unmerged section", async ({ page }, testInfo) => {
   await section.getByRole("button", { name: "Retry" }).click();
   await expect(section).toContainText("Not available on this host.");
   await shot("unavailable");
+  assertNoErrors(page);
+});
+
+test("a row's hover card says what the row does not, inside the window", async ({ page }, testInfo) => {
+  await start(page, 1280, 800);
+  await showDashboard(page);
+  const card = page.getByRole("tooltip");
+  const unmergedItems = region(page, "Unmerged worktrees").locator(".item");
+  await expect(unmergedItems).toHaveCount(6);
+  await expect(dashboard(page).locator(".item[title], .item [title]")).toHaveCount(0);
+
+  const inside = async () => {
+    const box = (await card.boundingBox())!;
+    const { width, height } = page.viewportSize()!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    expect(box.y + box.height).toBeLessThanOrEqual(height);
+  };
+  const shots = async (name: string) => {
+    for (const light of [false, true]) {
+      await setTheme(page, light);
+      await page.screenshot({
+        path: testInfo.outputPath(`dashboard-card-${name}-${light ? "light" : "dark"}.png`),
+      });
+    }
+    await setTheme(page, false);
+  };
+
+  await unmergedItems.first().hover();
+  await expect(card).toContainText("Add the rate limiter 0");
+  await expect(card).toContainText("Folder");
+  await expect(card).toContainText("Opens this workspace");
+  await expect(unmergedItems.first()).toHaveAttribute("aria-describedby", (await card.getAttribute("id"))!);
+  await inside();
+  await shots("unmerged");
+
+  await unmergedItems.nth(1).hover();
+  await expect(card).toContainText("No workspace of its own. Opens Backend API.");
+  await expect(card).not.toContainText("Latest commits");
+
+  await region(page, "Continue").locator(".item").first().hover();
+  await expect(card).toContainText("Folder");
+  await expect(card).toContainText("Tabs");
+  await inside();
+  await shots("continue");
+
+  await region(page, "Needs you").locator(".item").hover();
+  await expect(card.getByText("Which test suite should I run?")).toHaveCount(1);
+  await expect(card).toContainText("Received");
+  await inside();
+  await shots("needs");
+
+  // Real keyboard focus, from the last Continue cell on to the first unmerged row.
+  await page.mouse.move(0, 0);
+  await region(page, "Continue").locator(".item").last().focus();
+  await page.keyboard.press("Tab");
+  await expect(unmergedItems.first()).toBeFocused();
+  await expect(card).toContainText("Add the rate limiter 0");
+  await expect(unmergedItems.first()).toHaveAttribute("aria-describedby", (await card.getAttribute("id"))!);
+  await page.keyboard.press("Escape");
+  await expect(card).toHaveCount(0);
+  await expect(dashboard(page)).toBeVisible();
+
+  for (const [width, height] of [
+    [1280, 800],
+    [800, 600],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.mouse.move(0, 0);
+    await expect(card).toHaveCount(0);
+    await unmergedItems.last().hover();
+    await expect(card).toContainText("Latest commits");
+    await inside();
+  }
   assertNoErrors(page);
 });

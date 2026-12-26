@@ -1090,7 +1090,8 @@
 
 /* The hover card: what the one-line row leaves out, for the row under the pointer. Teleported to <body>, so the
    repository card's overflow clip and the row's container cannot cut it off. */
-.azure-pr-hovercard {
+.azure-pr-hovercard,
+.hover-card {
   position: fixed;
   z-index: 11000;
   box-sizing: border-box;

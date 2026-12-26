@@ -15,7 +15,7 @@
     <div class="azure-pr-row__line">
       <!-- One line of fixed columns, so a list reads top to bottom: the repository, the title, then who and when.
            Everything else is in the hover card and in the expanded details. -->
-      <div class="azure-pr-row__info" @pointerenter="onHoverStart" @pointerleave="onHoverEnd">
+      <div class="azure-pr-row__info" @pointerenter="onHoverStart" @pointerleave="closeHoverCard">
         <button
           type="button"
           class="azure-pr-row__expand"
@@ -318,7 +318,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
+import { useHoverCard } from "../../composables/useHoverCard.js";
 import { formatFull, formatRelative, stripRef } from "./azure/azurePipelineFormat.js";
 import { gitlabMergeLabel } from "./azure/gitlabReview.js";
 import {
@@ -943,62 +944,15 @@ function handleBrowser() {
   emit("browser", pullRequest.value.webUrl || legacyUrl);
 }
 
-const HOVER_DELAY_MS = 350;
-const hoverOpen = ref(false);
-const hoverPos = ref({ top: 0, left: 0 });
 const hoverCard = ref<HTMLElement | null>(null);
-let hoverTimer: ReturnType<typeof setTimeout> | undefined;
+const { open: hoverOpen, position: hoverPos, start: startHover, close: closeHoverCard } = useHoverCard(hoverCard);
 
-function clearHoverTimer() {
-  if (hoverTimer) clearTimeout(hoverTimer);
-  hoverTimer = undefined;
-}
-
-// Below the row, starting near the pointer; above it when it would leave the window.
-function placeHoverCard(anchor: HTMLElement, pointerX: number) {
-  const rect = anchor.getBoundingClientRect();
-  const card = hoverCard.value?.getBoundingClientRect();
-  const width = card?.width || 420;
-  const height = card?.height || 0;
-  const below = rect.bottom + 6;
-  hoverPos.value = {
-    top: below + height > window.innerHeight - 8 ? Math.max(8, rect.top - height - 6) : below,
-    left: Math.min(Math.max(8, pointerX - 32), Math.max(8, window.innerWidth - width - 8)),
-  };
-}
-
+// The expanded details already show what the card would.
 function onHoverStart(event: PointerEvent) {
-  // A touch has no hover to end it; the expand toggle shows the same facts there.
-  if (event.pointerType === "touch" || expanded.value) return;
-  const anchor = event.currentTarget as HTMLElement;
-  const pointerX = event.clientX;
-  clearHoverTimer();
-  hoverTimer = setTimeout(() => {
-    hoverTimer = undefined;
-    hoverOpen.value = true;
-    placeHoverCard(anchor, pointerX);
-    void nextTick(() => placeHoverCard(anchor, pointerX));
-    window.addEventListener("scroll", closeHoverCard, true);
-    window.addEventListener("pointerdown", closeHoverCard, true);
-    window.addEventListener("blur", closeHoverCard);
-  }, HOVER_DELAY_MS);
-}
-
-function closeHoverCard() {
-  clearHoverTimer();
-  hoverOpen.value = false;
-  window.removeEventListener("scroll", closeHoverCard, true);
-  window.removeEventListener("pointerdown", closeHoverCard, true);
-  window.removeEventListener("blur", closeHoverCard);
-}
-
-function onHoverEnd() {
-  closeHoverCard();
+  if (!expanded.value) startHover(event);
 }
 
 watch(expanded, (open) => {
   if (open) closeHoverCard();
 });
-
-onBeforeUnmount(closeHoverCard);
 </script>

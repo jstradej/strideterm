@@ -7,22 +7,31 @@ The dashboard shows what is going on in the current profile on one page. It open
 - Select **Dashboard** in the sidebar, or press **Ctrl+Shift+H** (**Cmd+Shift+H** on macOS).
 - To go back, click any workspace or tab in the sidebar, or press the shortcut again. **Ctrl/Cmd+W** also returns.
 
-When you come back, the page is at the same scroll position and the same lists are expanded.
+When you come back, the page is at the same scroll position and the same details and lists are open.
 
 ## What is on the page
 
-The four numbers at the top are always in the same order. Select one to jump to its section.
+The page reads from top to bottom, with what matters most first:
 
-| Number    | Section            | What it lists                                                            |
-| --------- | ------------------ | ------------------------------------------------------------------------ |
-| Needs you | Needs you          | Agents waiting for your answer or permission                             |
-| To review | Ready to review    | Finished runs you have not opened yet                                    |
-| Running   | Running now        | Running tasks and terminal sessions, then paused or failed tasks         |
-| Unmerged  | Unmerged worktrees | Checkouts with commits or changes that are not in the default branch yet |
+1. **Four numbers.** They are always in the same order.
+2. **Usage limits** of your agent accounts, side by side.
+3. **Continue**, your four most recently used workspaces.
+4. **Unmerged worktrees.**
 
-Below are **Usage limits** and **Continue**, your four most recently used workspaces.
+Select a number to see its details right below it. Select it again to close them. **Unmerged** jumps to the list at the bottom of the page.
+
+| Number    | What it lists                                                            |
+| --------- | ------------------------------------------------------------------------ |
+| Needs you | Agents waiting for your answer or permission                             |
+| To review | Finished runs you have not opened yet                                    |
+| Running   | Running tasks and terminal sessions, then paused or failed tasks         |
+| Unmerged  | Checkouts with commits or changes that are not in the default branch yet |
+
+Until you open or close any details yourself, **Needs you** is already open whenever something is waiting for you as you come to the dashboard. A request that arrives while you are there only changes the number, so the page does not move under your hands.
 
 A request or a result opens in the notification dock, next to the dashboard. Other rows open their workspace.
+
+Point at any row, or move to it with **Tab**, to see more about it: the folder, the branch and the open tabs of a workspace, the latest commits of an unmerged worktree, the full text of a request or the assignment of a task.
 
 ## Unmerged worktrees
 

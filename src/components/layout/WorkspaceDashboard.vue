@@ -4,6 +4,7 @@
     class="dashboard"
     aria-labelledby="dashboard-title"
     tabindex="-1"
+    :data-restoring="restoring || undefined"
     @scroll.passive="rememberScroll"
   >
     <div ref="inner" class="dashboard__inner">
@@ -39,7 +40,9 @@
             :data-zero="!tile.value"
             :aria-label="`${tile.label}: ${tile.value ?? tile.unknown}`"
             :aria-busy="tile.busy || undefined"
-            @click="reveal(tile.section)"
+            :aria-expanded="tile.section === 'unmerged' ? undefined : openDetail === tile.section"
+            :aria-controls="openDetail === tile.section ? 'dashboard-detail' : undefined"
+            @click="selectTile(tile.section)"
           >
             <span class="tile__value">
               <component :is="tile.icon" :size="16" aria-hidden="true" />{{ tile.value ?? "–" }}
@@ -50,82 +53,84 @@
       </div>
 
       <div class="board">
-        <div class="column">
-          <DashboardList
-            class="needs"
-            section="needs"
-            heading="Needs you"
-            empty="No requests waiting for you."
-            :count="attention.length"
-            :groups="[{ key: 'all', rows: attention }]"
-          >
-            <CircleAlert :size="18" aria-hidden="true" />
-          </DashboardList>
-          <DashboardList
-            v-if="preferences.review"
-            class="review"
-            section="review"
-            heading="Ready to review"
-            empty="No results awaiting review."
-            :count="review.length"
-            :groups="[{ key: 'all', rows: review }]"
-          >
-            <ListChecks :size="19" aria-hidden="true" />
-          </DashboardList>
-          <DashboardList
-            v-if="preferences.running"
-            class="running"
-            section="running"
-            heading="Running now"
-            empty="Nothing is running."
-            :count="tasks.length + terminals.length"
-            :groups="[
-              { key: 'tasks', title: 'Tasks', rows: tasks },
-              { key: 'terminals', title: 'Active terminal sessions', rows: terminals },
-              { key: 'halted', title: 'Paused or failed', rows: halted },
-            ]"
-          >
-            <Bot :size="19" aria-hidden="true" />
-          </DashboardList>
-        </div>
-        <div class="column">
-          <DashboardList
-            v-if="preferences.unmerged"
-            class="unmerged"
-            section="unmerged"
-            heading="Unmerged worktrees"
-            :empty="unmergedEmpty"
-            :limit="6"
-            :count="unmergedCount"
-            :groups="[{ key: 'all', rows: unmergedRows }]"
-          >
-            <GitBranch :size="18" aria-hidden="true" />
-            <template #note>
-              <p v-if="unmerged.unavailable.value" class="empty">Not available on this host.</p>
-              <div v-else-if="unmerged.failed.value" class="empty error">
-                <span role="status">Could not check worktrees.</span>
-                <button type="button" class="retry" :disabled="unmerged.busy.value" @click="unmerged.refresh(true)">
-                  Retry
-                </button>
-              </div>
-              <p v-else-if="unmerged.result.value?.failed" class="empty">
-                Could not check {{ unmerged.result.value.failed }}
-                {{ unmerged.result.value.failed === 1 ? "checkout" : "checkouts" }}.
-              </p>
-            </template>
-          </DashboardList>
-          <DashboardUsage v-if="showUsage" class="usage" :now="now" @open="openUsage" />
-          <DashboardList
-            v-if="preferences.workspaces"
-            class="continue"
-            section="continue"
-            heading="Continue"
-            empty="No recently used workspaces."
-            :groups="[{ key: 'all', rows: recent }]"
-          >
-            <History :size="18" aria-hidden="true" />
-          </DashboardList>
-        </div>
+        <DashboardList
+          v-if="openDetail === 'needs'"
+          id="dashboard-detail"
+          class="needs"
+          section="needs"
+          heading="Needs you"
+          empty="No requests waiting for you."
+          :count="attention.length"
+          :groups="[{ key: 'all', rows: attention }]"
+        >
+          <CircleAlert :size="18" aria-hidden="true" />
+        </DashboardList>
+        <DashboardList
+          v-else-if="openDetail === 'review'"
+          id="dashboard-detail"
+          class="review"
+          section="review"
+          heading="Ready to review"
+          empty="No results awaiting review."
+          :count="review.length"
+          :groups="[{ key: 'all', rows: review }]"
+        >
+          <ListChecks :size="19" aria-hidden="true" />
+        </DashboardList>
+        <DashboardList
+          v-else-if="openDetail === 'running'"
+          id="dashboard-detail"
+          class="running"
+          section="running"
+          heading="Running now"
+          empty="Nothing is running."
+          :count="tasks.length + terminals.length"
+          :groups="[
+            { key: 'tasks', title: 'Tasks', rows: tasks },
+            { key: 'terminals', title: 'Active terminal sessions', rows: terminals },
+            { key: 'halted', title: 'Paused or failed', rows: halted },
+          ]"
+        >
+          <Bot :size="19" aria-hidden="true" />
+        </DashboardList>
+        <DashboardUsage v-if="showUsage" class="usage" :now="now" @open="openUsage" />
+        <DashboardList
+          v-if="preferences.workspaces"
+          class="continue"
+          section="continue"
+          heading="Continue"
+          empty="No recently used workspaces."
+          layout="cells"
+          :groups="[{ key: 'all', rows: recent }]"
+        >
+          <History :size="18" aria-hidden="true" />
+        </DashboardList>
+        <DashboardList
+          v-if="preferences.unmerged"
+          class="unmerged"
+          section="unmerged"
+          heading="Unmerged worktrees"
+          layout="table"
+          :empty="unmergedEmpty"
+          :limit="6"
+          :count="unmergedCount"
+          :groups="[{ key: 'all', rows: unmergedRows }]"
+        >
+          <GitBranch :size="18" aria-hidden="true" />
+          <template #note>
+            <p v-if="unmerged.unavailable.value" class="empty">Not available on this host.</p>
+            <div v-else-if="unmerged.failed.value" class="empty error">
+              <span role="status">Could not check worktrees.</span>
+              <button type="button" class="retry" :disabled="unmerged.busy.value" @click="unmerged.refresh(true)">
+                Retry
+              </button>
+            </div>
+            <p v-else-if="unmerged.result.value?.failed" class="empty">
+              Could not check {{ unmerged.result.value.failed }}
+              {{ unmerged.result.value.failed === 1 ? "checkout" : "checkouts" }}.
+            </p>
+          </template>
+        </DashboardList>
       </div>
     </div>
   </section>
@@ -137,11 +142,11 @@ import { Bot, CircleAlert, GitBranch, History, ListChecks, SlidersHorizontal } f
 import { useAppStore } from "../../stores/app.js";
 import { useNotificationStore, type NotificationInboxSession } from "../../stores/notifications.js";
 import { useNotificationInbox } from "../../composables/useNotificationInbox.js";
-import { useWorkspaceCards } from "../../composables/useWorkspaceCards.js";
+import { useWorkspaceCards, type WorkspaceCardData } from "../../composables/useWorkspaceCards.js";
 import { useUnmergedWorktrees } from "../../composables/useUnmergedWorktrees.js";
 import { questionNotificationTitle } from "../../lib/notification-question-copy.js";
 import { completedResultLabel } from "../../lib/notification-result.js";
-import { formatRelativeAge } from "../../app/relative-age.js";
+import { formatExactTime, formatRelativeAge, formatRelativeAgeLong } from "../../app/relative-age.js";
 import { dashboardPreferences as preferences } from "../../app/dashboard-preferences.js";
 import { dashboardView } from "../../app/dashboard-view-state.js";
 import {
@@ -150,9 +155,12 @@ import {
   runningAgentElapsedMs,
   type RunningAgentRow,
 } from "../../app/selectors.js";
+import { truncateForTooltip, type CardBranchStatus } from "../../app/workspace-render.js";
+import type { UnmergedWorktree } from "../../../electron/shared/unmerged-worktrees.js";
 import type { WorkspaceState } from "../../../electron/shared/types/state.js";
 import DashboardList, { type DashboardRow } from "./DashboardList.vue";
 import DashboardUsage from "./DashboardUsage.vue";
+import type { DashboardRowCard } from "./DashboardHoverCard.vue";
 
 const STALE_AFTER_MS = 14 * 24 * 60 * 60_000;
 const HALTED_STATES: ReadonlySet<string> = new Set(["paused", "stopped", "failed", "awaiting-user"]);
@@ -172,6 +180,50 @@ const inboxCount = computed(() => pendingSessions.value.length);
 const showUsage = computed(() => preferences.usage && typeof store.getApi()?.readAgentUsage === "function");
 const now = ref(Date.now());
 const age = (ms: number) => (ms ? formatRelativeAge(new Date(ms).toISOString(), now.value) : "");
+/** Task timestamps arrive as epoch numbers behind a string type. */
+const toMs = (value: unknown) => Number(value) || Date.parse(String(value || "")) || 0;
+
+type Fact = DashboardRowCard["facts"][number];
+/** A fact without a value is left out of the card. */
+const facts = (...list: (Omit<Fact, "value"> & { value?: string })[]): Fact[] =>
+  list.filter((fact): fact is Fact => !!fact.value);
+/** "17 hours ago · 25 Dec 2026, 16:10" */
+function when(value: unknown): string {
+  const ms = toMs(value);
+  if (!ms) return "";
+  const iso = new Date(ms).toISOString();
+  return `${formatRelativeAgeLong(iso, now.value)} · ${formatExactTime(iso)}`;
+}
+const count = (value: number, noun: string) => `${value} ${noun}${value === 1 ? "" : "s"}`;
+const stageOf = (state: string) => state.replaceAll("-", " ");
+
+function pullRequestFacts(card: WorkspaceCardData | undefined): Fact[] {
+  const link = card?.githubPullRequestLink;
+  const status = { active: "Open", completed: "Completed", abandoned: "Closed" }[String(card?.prStatus)];
+  const failed = card?.checksState === "failed" || !!link?.checks?.failed;
+  const checks = failed
+    ? "failed"
+    : card?.checksState ||
+      (link?.checks?.pending ? "pending" : link?.checks?.passed && !link.checks.incomplete ? "passed" : "");
+  return facts(
+    {
+      label: "Pull request",
+      value: link
+        ? `${link.repository}#${link.number} · ${link.draft && link.state === "open" ? "draft" : link.state}`
+        : status,
+    },
+    {
+      label: "Checks",
+      value: { failed: "Failed", pending: "Running", passed: "Passed" }[String(checks)],
+      tone: failed ? "danger" : checks === "passed" ? "success" : undefined,
+    },
+  );
+}
+function commitList(row: UnmergedWorktree | undefined): DashboardRowCard["list"] {
+  const items = row?.latestCommits;
+  if (!row || !items?.length) return undefined;
+  return { label: "Latest commits", items, more: Math.max(0, row.commits - items.length) };
+}
 
 function alertRow(session: NotificationInboxSession): DashboardRow {
   const event = session.events[0];
@@ -186,7 +238,17 @@ function alertRow(session: NotificationInboxSession): DashboardRow {
     id: session.id,
     title: heading,
     detail,
-    tooltip: [heading, detail].filter(Boolean).join(" · "),
+    card: () => ({
+      title: title || heading,
+      // A short question is its own headline; saying it twice helps nobody.
+      text: event?.body === title ? undefined : event?.body,
+      facts: facts(
+        { label: "Workspace", value: session.workspaceName },
+        { label: "Tab", value: session.tabName },
+        { label: "Received", value: when(session.latestAt) },
+      ),
+      hint: "Opens in the notification dock",
+    }),
     age: formatRelativeAge(session.latestAt, now.value),
     // The dock opens beside the dashboard; answering or jumping from there is what leaves it.
     open: () => notifications.openPanelOnSession(session.id),
@@ -206,7 +268,13 @@ function taskProgress(workspace: WorkspaceState | undefined, state: string): str
   const live = liveTasks.value[workspace.id];
   const round = live?.currentRound ?? workspace.task.currentRound;
   const max = live?.maxRounds ?? workspace.task.maxRounds;
-  return [state.replaceAll("-", " "), round ? `R${round}/${max ?? 10}` : ""].filter(Boolean).join(" · ");
+  return [stageOf(state), round ? `R${round}/${max ?? 10}` : ""].filter(Boolean).join(" · ");
+}
+function roundOf(workspace: WorkspaceState): string {
+  const live = liveTasks.value[workspace.id];
+  const round = live?.currentRound ?? workspace.task?.currentRound;
+  const max = live?.maxRounds ?? workspace.task?.maxRounds;
+  return round ? `${round} of ${max ?? 10}` : "";
 }
 
 const agents = computed(() =>
@@ -239,18 +307,33 @@ function agentRow(row: RunningAgentRow): DashboardRow {
     id: row.key,
     title: row.workspaceName,
     detail,
-    tooltip: `${row.workspaceName} · ${detail}`,
+    card: () => {
+      const task = row.source === "task" ? workspace?.task : undefined;
+      return {
+        title: row.workspaceName,
+        text: truncateForTooltip(task?.description || ""),
+        facts: facts(
+          { label: "Workspace", value: [...row.ancestry, row.workspaceName].join(" / ") },
+          { label: "Agent", value: row.label },
+          { label: "Stage", value: task ? stageOf(row.state) : "" },
+          { label: "Round", value: task && workspace ? roundOf(workspace) : "" },
+          { label: "Started", value: when(row.startedAtMs) },
+          {
+            label: "Folder",
+            value: workspace?.panels.find((panel) => panel.id === row.viewId)?.cwd || workspace?.cwd,
+            mono: true,
+          },
+        ),
+      };
+    },
     cue: workspaceStatusCues.value.get(row.hostWorkspaceId) ?? null,
     age: row.startedAtMs ? formatRunningAgentElapsed(runningAgentElapsedMs(row, now.value)) : "",
-    ageTitle: "Running time",
     open: () => void openTab(row.hostWorkspaceId, row.viewId),
   };
 }
 const tasks = computed(() => agents.value.filter((row) => row.source === "task").map(agentRow));
 const terminals = computed(() => agents.value.filter((row) => row.source === "session").map(agentRow));
 
-/** Task timestamps arrive as epoch numbers behind a string type. */
-const toMs = (value: unknown) => Number(value) || Date.parse(String(value || "")) || 0;
 const halted = computed(() =>
   profileWorkspaces.value
     .flatMap((ws) => {
@@ -267,7 +350,17 @@ const halted = computed(() =>
         id: ws.id,
         title: ws.name,
         detail,
-        tooltip: `${ws.name} · ${detail}`,
+        card: () => ({
+          title: ws.name,
+          text: truncateForTooltip(ws.task?.description || ""),
+          facts: facts(
+            { label: "Workspace", value: ws.name },
+            { label: "Stage", value: stageOf(state) },
+            { label: "Round", value: roundOf(ws) },
+            { label: "Started", value: when(ws.task?.startedAt) },
+            { label: "Folder", value: ws.cwd, mono: true },
+          ),
+        }),
         cue: workspaceStatusCues.value.get(ws.id) ?? null,
         age: age(at),
         open: () => openWorkspace(ws.id),
@@ -298,12 +391,33 @@ const unmergedRows = computed((): DashboardRow[] =>
       title,
       detail,
       chips,
-      tooltip: workspace
-        ? [title, detail].filter(Boolean).join(" · ")
-        : `No workspace, opens ${owner?.name ?? "its repository"}`,
+      card: () => ({
+        title,
+        facts: [
+          ...facts(
+            { label: "Branch", value: `${row.branch} → ${row.baseBranch}`, mono: true },
+            { label: "Repository", value: row.repository },
+            { label: "Folder", value: workspace?.cwd, mono: true },
+            {
+              label: "Changes",
+              value: [
+                row.commits ? `${count(row.commits, "commit")} not in ${row.baseBranch}` : "",
+                row.dirtyCount ? count(row.dirtyCount, "uncommitted file") : "",
+              ]
+                .filter(Boolean)
+                .join(" · "),
+            },
+          ),
+          ...pullRequestFacts(card),
+          ...facts({ label: "Last activity", value: when(row.lastActivityMs) }),
+        ],
+        list: commitList(row),
+        hint: row.workspaceId
+          ? "Opens this workspace"
+          : `No workspace of its own. Opens ${owner?.name ?? "its repository"}.`,
+      }),
       cue: workspaceStatusCues.value.get(row.workspaceId) ?? null,
       age: age(row.lastActivityMs ?? 0),
-      ageTitle: row.lastActivityMs ? `Last activity ${new Date(row.lastActivityMs).toLocaleString()}` : undefined,
       stale: !!row.lastActivityMs && now.value - row.lastActivityMs >= STALE_AFTER_MS,
       open: () => openWorkspace(row.workspaceId || row.ownerWorkspaceId),
     };
@@ -316,6 +430,40 @@ const unmergedEmpty = computed(() => {
   if (!unmergedChecked.value) return "Checking worktrees…";
   return unmerged.result.value?.failed ? "" : "Everything is merged.";
 });
+
+function continueCard(ws: WorkspaceState, at: number): DashboardRowCard {
+  const card = cards.value.get(ws.id);
+  const git = store.getGitSummary(ws.id);
+  const titles = ws.panels.map((panel) => panel.title);
+  const issues = [
+    ...(ws.workItems ?? []).map((item) => `${item.ref.issueKey} ${item.summary}`),
+    ...(ws.githubWorkItems ?? []).map((item) => `${item.ref.repository}#${item.ref.number} ${item.summary}`),
+  ];
+  return {
+    title: ws.name,
+    facts: [
+      ...facts(
+        { label: "Folder", value: ws.cwd, mono: true },
+        { label: "Branch", value: git?.branch, mono: true },
+        { label: "Merge state", value: (card?.branchStatus as CardBranchStatus | null | undefined)?.text },
+        { label: "Uncommitted", value: git?.dirtyCount ? count(git.dirtyCount, "file") : "" },
+        {
+          label: "Tabs",
+          value: [titles.slice(0, 6).join(", "), titles.length > 6 ? `+${titles.length - 6}` : ""]
+            .filter(Boolean)
+            .join(" "),
+        },
+        { label: "Issue", value: issues.join("\n") },
+      ),
+      ...pullRequestFacts(card),
+      ...facts(
+        { label: "Agent", value: workspaceStatusCues.value.get(ws.id)?.label },
+        { label: "Last worked", value: when(at) },
+      ),
+    ],
+    list: commitList(unmerged.result.value?.rows.find((row) => row.workspaceId === ws.id && row.latestCommits)),
+  };
+}
 
 const recent = computed((): DashboardRow[] =>
   profileWorkspaces.value
@@ -332,10 +480,9 @@ const recent = computed((): DashboardRow[] =>
         title: ws.name,
         detail,
         chips: checks ? [{ ...CHECK_CHIPS[checks] }] : [],
-        tooltip: [ws.name, detail].filter(Boolean).join(" · "),
+        card: () => continueCard(ws, at),
         cue: workspaceStatusCues.value.get(ws.id) ?? null,
         age: age(at),
-        ageTitle: `Last worked ${new Date(at).toLocaleString()}`,
         open: () => openWorkspace(ws.id),
       };
     }),
@@ -363,6 +510,14 @@ const tiles = computed(() =>
     },
   ].filter((tile) => tile.shown),
 );
+// Decided once per visit: an alert arriving later must not open or move anything. It is not the user's
+// choice, so it is not remembered; otherwise an answered request would leave an empty panel open.
+const initialDetail = attention.value.length ? "needs" : null;
+/** A panel hidden by preferences stays chosen, but is not shown. */
+const openDetail = computed(() => {
+  const chosen = dashboardView.detail === undefined ? initialDetail : dashboardView.detail;
+  return tiles.value.some((tile) => tile.section === chosen) ? chosen : null;
+});
 
 function customize(): void {
   dashboardView.revealSettings = true;
@@ -378,25 +533,25 @@ const inner = ref<HTMLElement>();
 const top = ref<HTMLElement>();
 
 // Usage and worktree rows can arrive after the page, so the saved position is re-applied for a moment.
-let restoring = false;
+const restoring = ref(false);
 let restoreTimer: ReturnType<typeof setTimeout> | undefined;
 let observer: ResizeObserver | undefined;
 let applied = 0;
 function applyScroll(): void {
   const el = page.value;
-  if (!restoring || !el) return;
+  if (!restoring.value || !el) return;
   // A position we did not set is the user's own scroll, even before its event arrives.
   if (el.scrollTop !== applied) {
-    restoring = false;
+    restoring.value = false;
     return;
   }
   el.scrollTop = dashboardView.scrollTop;
   applied = el.scrollTop;
 }
 function restoreScroll(): void {
-  restoring = true;
+  restoring.value = true;
   clearTimeout(restoreTimer);
-  restoreTimer = setTimeout(() => (restoring = false), 2_000);
+  restoreTimer = setTimeout(() => (restoring.value = false), 2_000);
   applied = page.value?.scrollTop ?? 0;
   applyScroll();
 }
@@ -406,7 +561,7 @@ function rememberScroll(): void {
   if (!el?.clientHeight) return;
   // While rows are still missing the browser clamps to the bottom; that is not where the user was.
   const clamped =
-    restoring && el.scrollTop < dashboardView.scrollTop && el.scrollTop >= el.scrollHeight - el.clientHeight - 1;
+    restoring.value && el.scrollTop < dashboardView.scrollTop && el.scrollTop >= el.scrollHeight - el.clientHeight - 1;
   if (!clamped) dashboardView.scrollTop = el.scrollTop;
 }
 watch(
@@ -418,17 +573,38 @@ watch(
   },
 );
 
-function reveal(section: string): void {
-  restoring = false;
-  const target = page.value?.querySelector<HTMLElement>(`[data-section="${section}"]`);
-  if (!target || !page.value) return;
+/** How far the element is below the part of the page that stays visible under the sticky top. */
+function placeOf(target: Element, el: HTMLElement): { offset: number; height: number } {
   const pinned = top.value && getComputedStyle(top.value).position === "sticky" ? top.value.offsetHeight : 0;
-  const offset = target.getBoundingClientRect().top - page.value.getBoundingClientRect().top - pinned;
-  target.focus({ preventScroll: true });
-  page.value.scrollTo?.({
-    top: page.value.scrollTop + offset,
+  return {
+    offset: target.getBoundingClientRect().top - el.getBoundingClientRect().top - pinned,
+    height: el.clientHeight - pinned,
+  };
+}
+function scrollByOffset(el: HTMLElement, offset: number): void {
+  el.scrollTo?.({
+    top: el.scrollTop + offset,
     behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
   });
+}
+function reveal(section: string): void {
+  restoring.value = false;
+  const target = page.value?.querySelector<HTMLElement>(`[data-section="${section}"]`);
+  if (!target || !page.value) return;
+  const { offset } = placeOf(target, page.value);
+  target.focus({ preventScroll: true });
+  scrollByOffset(page.value, offset);
+}
+async function selectTile(section: string): Promise<void> {
+  // The unmerged list is always on the page; the other numbers open their details under the strip.
+  if (section === "unmerged") return reveal(section);
+  restoring.value = false;
+  dashboardView.detail = openDetail.value === section ? null : section;
+  await nextTick();
+  const target = page.value?.querySelector("#dashboard-detail");
+  if (!target || !page.value) return;
+  const { offset, height } = placeOf(target, page.value);
+  if (offset < 0 || offset >= height) scrollByOffset(page.value, offset);
 }
 
 const refreshClock = () => {
@@ -469,6 +645,10 @@ onBeforeUnmount(() => {
 }
 .dashboard:focus {
   outline: none;
+}
+/* Readings arrive above the saved position; scroll anchoring would read that as the user's own scroll. */
+.dashboard[data-restoring] {
+  overflow-anchor: none;
 }
 .dashboard__inner {
   --pad: clamp(12px, 3cqi, 40px);
@@ -586,6 +766,11 @@ h1 {
 .dashboard .tile + .tile {
   border-left: 1px solid var(--border);
 }
+.dashboard .tile[aria-expanded="true"],
+.dashboard .tile[aria-expanded="true"]:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--tone) 12%, transparent);
+  box-shadow: inset 0 -2px 0 var(--tone);
+}
 .tile[data-tile="needs"] {
   --tone: var(--danger-fg);
 }
@@ -623,47 +808,8 @@ h1 {
 .board {
   display: flex;
   flex-direction: column;
-  gap: 22px;
-  padding-top: 8px;
-}
-/* One column: both halves dissolve into one list in a fixed order. */
-.column {
-  display: contents;
-}
-.needs {
-  order: 1;
-}
-.review {
-  order: 2;
-}
-.running {
-  order: 3;
-}
-.unmerged {
-  order: 4;
-}
-.continue {
-  order: 5;
-}
-.usage {
-  order: 6;
-}
-@container dashboard (min-width: 700px) {
-  .board {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: start;
-    column-gap: 32px;
-  }
-  .column {
-    display: flex;
-    flex-direction: column;
-    gap: 22px;
-    min-width: 0;
-  }
-  .column > * {
-    order: 0;
-  }
+  gap: 16px;
+  padding-top: 12px;
 }
 .needs {
   --tone: var(--danger-fg);
@@ -683,14 +829,18 @@ h1 {
 }
 .dashboard :deep(.dashboard-section) {
   min-width: 0;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: rgba(var(--tint), 0.02);
 }
 .dashboard :deep(.dashboard-section h2) {
   display: flex;
   align-items: center;
   gap: 8px;
   min-height: 40px;
-  margin: 0;
-  padding: 0 4px;
+  margin: 0 -12px;
+  padding: 0 12px;
   border-bottom: 1px solid var(--border);
   font-size: 14px;
   font-weight: 650;

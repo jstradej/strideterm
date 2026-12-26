@@ -17,6 +17,8 @@ export interface UnmergedWorktree {
   commits: number;
   dirtyCount: number;
   lastActivityMs: number | null;
+  /** Subjects of at most 5 of the commits counted in `commits`, newest first. Absent on an older host. */
+  latestCommits?: string[];
 }
 
 /** Where the branch checked out in a workspace's directory stands, merged ones included. */
