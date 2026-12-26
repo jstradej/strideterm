@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { AgentTaskRunner } from "./agent-task-runner.js";
 import { captureLogCalls, logCallCapture } from "../../test/helpers/runtime-mocks.js";
+import { developmentOccupiesSlot } from "./issue-development-batch.js";
 import {
   registerRuntimeCleanup,
   createFixture,
@@ -436,6 +437,44 @@ describe("runtime integration", () => {
         }
       },
     );
+
+    test("an agent started from the shell is not running until its first turn", async () => {
+      const fixture = await createFixture({ initialState: questionFixtureState() });
+      fixtures.push(fixture);
+      const activity = () => fixture.runtime.getPayload().attention.sessions[sessionId]?.activity;
+      const send = (hook: string, payload = {}) =>
+        fixture.runtime.notifyAgentHook(sessionId, "", hook, { ...turn, ...payload });
+      const createdAt = new Date(Date.now() - 1000).toISOString();
+      const occupiesSlot = () =>
+        developmentOccupiesSlot(
+          {
+            getState: () => ({ workspaces: [{ id: "backend", profileId: "default" }] }),
+            sessions: new Map([[sessionId, { status: "running" }]]),
+            signals: fixture.runtime._sessionSignalsForTest(),
+          } as unknown as Parameters<typeof developmentOccupiesSlot>[0],
+          {
+            createdAt,
+            finishedAt: createdAt,
+            status: "succeeded",
+            result: { launched: true, sessionId },
+            workspaceId: "backend",
+            profileId: "default",
+          } as unknown as Parameters<typeof developmentOccupiesSlot>[1],
+        );
+      fixture.sessionManager.emit("terminal:data", { sessionId, data: "\x1b]133;D;0\x07" });
+      fixture.sessionManager.emit("terminal:data", { sessionId, data: "\x1b]133;C\x07" });
+      expect(activity()).toBe("running");
+      send("SessionStart", { source: "startup" });
+      expect(activity()).toBe("idle");
+      expect(occupiesSlot()).toBe(true);
+      send("UserPromptSubmit");
+      send("SessionStart", { source: "compact" });
+      expect(activity()).toBe("running");
+      send("SubagentStart", { agent_id: "child" });
+      send("Stop");
+      send("SessionStart", { source: "compact" });
+      expect(activity()).toBe("running");
+    });
 
     test("SessionStart resets stale questions only when provider session changes", async () => {
       const { send, notify, current, signal } = await setupHooks();

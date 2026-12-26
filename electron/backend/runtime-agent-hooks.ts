@@ -266,6 +266,14 @@ export function createRuntimeAgentHooks(ctx: RuntimeAgentHooksCtx) {
         }
         if (shared.automationRunner?.ownsSession(sessionId)) await shared.automationRunner.setDialog(sessionId, false);
       }
+      // The shell reported the agent's own command as running. The agent has no turn yet, so it only waits for one;
+      // a SessionStart inside a turn (compact) keeps the chip.
+      if (signal.activity === "running" && !signal.turnActive && !signal.activeSubagents) {
+        // The shell's own first prompt counts as a finished command. An issue batch would read that, on an idle tab,
+        // as the agent's turn being over.
+        signal.lastCommandFinishedAt = 0;
+        setSessionActivity(signal, "idle");
+      }
       return;
     } else if (hook === "UserPromptSubmit") {
       signal.hookSessionId = providerSession;
