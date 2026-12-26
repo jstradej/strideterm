@@ -60,7 +60,7 @@ On the desktop, open **Settings → SSH → Hosts → Import known_hosts…** to
 Both options are off by default. Change them in the host's **Advanced** settings and reconnect existing terminals.
 
 - **Require hybrid key exchange** allows only `mlkem768x25519-sha256`. Built-in SSH applies this to each jump and the destination, including SFTP. Leave it off to allow older servers.
-- **Require ML-DSA + Ed25519 signatures** selects the experimental OpenSSH `ssh-mldsa44-ed25519@openssh.com` algorithm for the server key and public-key sign-in. Configure a compatible user key in OpenSSH or its agent. Password fallback is disabled. Built-in SSH and SFTP cannot use these signatures.
+- **Require ML-DSA + Ed25519 signatures** allows only the OpenSSH `ssh-mldsa44-ed25519` algorithm for the server key and public-key sign-in. strIDEterm asks the installed OpenSSH before connecting and uses the name it knows: versions before 10.6 call it `ssh-mldsa44-ed25519@openssh.com`. The client and the server must use the same name, and keys generated before 10.6 must be regenerated for it. Configure a compatible user key in OpenSSH or its agent. Password fallback is disabled. Built-in SSH and SFTP cannot use these signatures.
 
 For System SSH and WSL, either requirement selects a direct connection and disables OpenSSH proxies and connection sharing. Avoid these options if the host must be reached through a proxy. Saved jump chains with either requirement are refused by these clients.
 

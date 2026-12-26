@@ -11,7 +11,7 @@
         Required key exchange · <code>{{ REQUIRED_HYBRID_KEX }}</code>
       </p>
       <p v-if="security.requireMlDsa">
-        Required host and user signatures · <code>{{ REQUIRED_ML_DSA }}</code>
+        Required host and user signatures · <code>{{ ML_DSA_ALGORITHMS[0] }}</code>
       </p>
       <p v-if="security.mode !== 'ssh2'">
         OpenSSH checks the server key according to its settings and does not report negotiated algorithms to strIDEterm.
@@ -52,7 +52,7 @@
 </template>
 
 <script setup lang="ts">
-import { REQUIRED_HYBRID_KEX, REQUIRED_ML_DSA } from "../../../electron/shared/ssh-connection.js";
+import { ML_DSA_ALGORITHMS, REQUIRED_HYBRID_KEX } from "../../../electron/shared/ssh-connection.js";
 import type { SshConnectionSecurity } from "../../../electron/shared/types/ssh.js";
 
 defineProps<{ security?: SshConnectionSecurity }>();

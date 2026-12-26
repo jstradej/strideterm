@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import path from "node:path";
 import { Effect, Exit, Scope } from "effect";
 import type { AppState, WorkspaceState, PanelState } from "../shared/types/state.js";
-import { REQUIRED_HYBRID_KEX, REQUIRED_ML_DSA } from "../shared/ssh-connection.js";
+import { ML_DSA_ALGORITHMS, REQUIRED_HYBRID_KEX } from "../shared/ssh-connection.js";
 import { APP_CONFIG } from "../../config/app-config.js";
 import { usableSshAuth } from "./ssh/ssh-secret-refs.js";
 import { runEffect } from "./effect/runtime.js";
@@ -87,6 +87,8 @@ export interface BuildSshArgsOpts {
   terminalCommand?: string;
   nonInteractiveCommand?: string;
   dataDir?: string;
+  /** What starts the OpenSSH that gets these arguments, so that it can be asked what it supports. */
+  sshCommand?: string[];
 }
 
 export interface BuildSshArgsResult {
@@ -222,6 +224,35 @@ export function runWslCommand(distro: string, args: string[], input?: string, us
 /** A user-facing policy conflict detected before starting OpenSSH. */
 export class SshPolicyError extends Error {}
 
+/**
+ * The name this client gives the ML-DSA + Ed25519 signature. OpenSSH refuses to start when an option lists a name it
+ * does not know, so both names cannot be passed. A wildcard would also allow certificates, and the shell in WSL would
+ * expand it.
+ */
+async function mlDsaAlgorithm([file, ...prefix]: string[], env: NodeJS.ProcessEnv): Promise<string> {
+  let supported: string[];
+  try {
+    const { stdout } = await promisify(execFile)(file, [...prefix, "-Q", "HostKeyAlgorithms"], {
+      env,
+      windowsHide: true,
+      // A stopped WSL distribution has to start first.
+      timeout: 20_000,
+    });
+    supported = stdout.split(/\r?\n/).map((line) => line.trim());
+  } catch (error) {
+    throw new SshPolicyError(
+      `This host requires ML-DSA + Ed25519 signatures, but strIDEterm could not ask OpenSSH whether it supports them: ${(error as Error).message}`,
+    );
+  }
+  const name = ML_DSA_ALGORITHMS.find((algorithm) => supported.includes(algorithm));
+  if (!name) {
+    throw new SshPolicyError(
+      "This host requires ML-DSA + Ed25519 signatures, which the installed OpenSSH does not support. Update OpenSSH or turn the requirement off.",
+    );
+  }
+  return name;
+}
+
 export async function buildSystemSshArgs(
   host: HostRecord,
   credentialStore: SshManager["credentialStore"],
@@ -233,6 +264,7 @@ export async function buildSystemSshArgs(
     terminalCommand,
     nonInteractiveCommand,
     dataDir,
+    sshCommand = ["ssh"],
   }: BuildSshArgsOpts = {},
 ): Promise<BuildSshArgsResult> {
   host = { ...host, auth: usableSshAuth(host.auth) };
@@ -255,11 +287,15 @@ export async function buildSystemSshArgs(
   if (requireSecurity) args.push("-o", "ProxyJump=none", "-o", "ProxyCommand=none");
   if (requireHybridKex) args.push("-o", `KexAlgorithms=${REQUIRED_HYBRID_KEX}`);
   if (requireMlDsa) {
+    const algorithm = await mlDsaAlgorithm(sshCommand, {
+      ...withoutSessionIdentity(process.env),
+      ...(distro ? { WSL_UTF8: "1" } : withoutSessionIdentity(host.advanced?.env)),
+    });
     args.push(
       "-o",
-      `HostKeyAlgorithms=${REQUIRED_ML_DSA}`,
+      `HostKeyAlgorithms=${algorithm}`,
       "-o",
-      `PubkeyAcceptedAlgorithms=${REQUIRED_ML_DSA}`,
+      `PubkeyAcceptedAlgorithms=${algorithm}`,
       "-o",
       "PubkeyAuthentication=yes",
       "-o",
@@ -462,6 +498,7 @@ export async function prepareSystemSshProbe(
       wslUser: launch.wslUser,
       sshManager,
       nonInteractiveCommand: command,
+      sshCommand: ["wsl.exe", ...launch.prefix],
     });
     return {
       file: "wsl.exe",
@@ -475,14 +512,16 @@ export async function prepareSystemSshProbe(
       cleanupFn,
     };
   }
+  const file = systemSshExecutable(host, settings);
   const result = await buildSystemSshArgs(host, sshManager.credentialStore, {
     sshManager,
     nonInteractiveCommand: command,
     dataDir,
+    sshCommand: [file],
   });
   return {
     ...result,
-    file: systemSshExecutable(host, settings),
+    file,
     env: { ...env, ...withoutSessionIdentity(host.advanced?.env), SSH_ASKPASS_REQUIRE: "never" },
   };
 }

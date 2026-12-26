@@ -2,7 +2,8 @@ export type SshLaunchVia = "default" | "ssh2" | "system-ssh" | "wsl";
 export type EffectiveSshLaunchVia = Exclude<SshLaunchVia, "default">;
 
 export const REQUIRED_HYBRID_KEX = "mlkem768x25519-sha256";
-export const REQUIRED_ML_DSA = "ssh-mldsa44-ed25519@openssh.com";
+/** The same signature scheme by its name since OpenSSH 10.6, then by its name in the experimental versions before it. */
+export const ML_DSA_ALGORITHMS = ["ssh-mldsa44-ed25519", "ssh-mldsa44-ed25519@openssh.com"];
 
 export interface SshConnectionSettings {
   defaultLaunchVia: EffectiveSshLaunchVia;

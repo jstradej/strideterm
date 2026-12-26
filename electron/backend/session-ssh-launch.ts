@@ -32,17 +32,18 @@ export async function ensureSystemSshSession(
   const existing = this.sessions.get(sessionId);
   if (existing && existing.status === "running") return existing;
 
+  const sshExec = systemSshExecutable(host, _state.settings?.ssh);
   const { args, cleanupFn } = await buildSystemSshArgs(host, this.sshManager!.credentialStore, {
     sshManager: this.sshManager,
     probeMarker,
     terminalCommand,
     dataDir: this.dataDir,
+    sshCommand: [sshExec],
   });
   if (!shouldContinue()) {
     await cleanupFn();
     return null;
   }
-  const sshExec = systemSshExecutable(host, _state.settings?.ssh);
 
   log.debug("spawning system-ssh session", { sessionId, host: host.host, user: host.username });
   const size = this.initialSize(sessionId);
@@ -179,6 +180,7 @@ export async function ensureWslSshSession(
     sshManager: this.sshManager,
     probeMarker,
     terminalCommand,
+    sshCommand: ["wsl.exe", ...prefix],
   });
   if (!shouldContinue()) {
     await cleanupFn();

@@ -2,7 +2,16 @@ import { describe, expect, test } from "vitest";
 import { buildSystemSshArgs } from "./session-ssh-args.js";
 import type { HostRecord } from "./session-manager-support.js";
 import type { SshManager } from "./ssh/ssh-manager.js";
-import { REQUIRED_HYBRID_KEX, REQUIRED_ML_DSA } from "../shared/ssh-connection.js";
+import { REQUIRED_HYBRID_KEX } from "../shared/ssh-connection.js";
+
+const ML_DSA = "ssh-mldsa44-ed25519";
+const ML_DSA_BEFORE_10_6 = "ssh-mldsa44-ed25519@openssh.com";
+
+/** Stands in for an OpenSSH client that answers `-Q HostKeyAlgorithms` with these names. */
+function client(...names: string[]): string[] {
+  const script = `if (process.argv.slice(1).join(" ") === "-Q HostKeyAlgorithms") console.log(${JSON.stringify(names.join("\n"))})`;
+  return [process.execPath, "-e", script, "--"];
+}
 
 const credentialStore = {} as SshManager["credentialStore"];
 
@@ -35,11 +44,12 @@ describe("system SSH hybrid security options", () => {
 
   test("passes the same restrictions to WSL OpenSSH and the native client", async () => {
     const target = host({ requireHybridKex: true, requireMlDsa: true });
-    const native = await buildSystemSshArgs(target, credentialStore);
-    const wsl = await buildSystemSshArgs(target, credentialStore, { distro: "Ubuntu" });
+    const sshCommand = client(ML_DSA);
+    const native = await buildSystemSshArgs(target, credentialStore, { sshCommand });
+    const wsl = await buildSystemSshArgs(target, credentialStore, { distro: "Ubuntu", sshCommand });
     expect(wsl.args).toEqual(native.args);
     expect(optionValues(wsl.args, "KexAlgorithms")).toEqual([REQUIRED_HYBRID_KEX]);
-    expect(optionValues(wsl.args, "HostKeyAlgorithms")).toEqual([REQUIRED_ML_DSA]);
+    expect(optionValues(wsl.args, "HostKeyAlgorithms")).toEqual([ML_DSA]);
   });
 
   test("requires exact hybrid KEX and disables proxy and control socket reuse", async () => {
@@ -51,23 +61,44 @@ describe("system SSH hybrid security options", () => {
     expect(optionValues(args, "ControlMaster")).toEqual(["no"]);
   });
 
-  test("requires hybrid host and user signatures and disables password fallback", async () => {
-    const { args } = await buildSystemSshArgs(host({ requireMlDsa: true }), credentialStore);
-    const hybridSignature = REQUIRED_ML_DSA;
-    expect(optionValues(args, "HostKeyAlgorithms")).toEqual([hybridSignature]);
-    expect(optionValues(args, "PubkeyAcceptedAlgorithms")).toEqual([hybridSignature]);
-    expect(optionValues(args, "PubkeyAuthentication")).toEqual(["yes"]);
-    expect(optionValues(args, "PreferredAuthentications")).toEqual(["publickey"]);
-    expect(optionValues(args, "PasswordAuthentication")).toEqual(["no"]);
-    expect(optionValues(args, "KbdInteractiveAuthentication")).toEqual(["no"]);
+  test.each([
+    ["10.6", ML_DSA, ["ssh-ed25519", ML_DSA, "ssh-mldsa44-ed25519-cert"]],
+    [
+      "before 10.6",
+      ML_DSA_BEFORE_10_6,
+      ["ssh-ed25519", ML_DSA_BEFORE_10_6, "ssh-mldsa44-ed25519-cert-v01@openssh.com"],
+    ],
+  ])(
+    "requires hybrid host and user signatures by the name OpenSSH %s knows",
+    async (_version, hybridSignature, names) => {
+      const { args } = await buildSystemSshArgs(host({ requireMlDsa: true }), credentialStore, {
+        sshCommand: client(...names),
+      });
+      expect(optionValues(args, "HostKeyAlgorithms")).toEqual([hybridSignature]);
+      expect(optionValues(args, "PubkeyAcceptedAlgorithms")).toEqual([hybridSignature]);
+      expect(optionValues(args, "PubkeyAuthentication")).toEqual(["yes"]);
+      expect(optionValues(args, "PreferredAuthentications")).toEqual(["publickey"]);
+      expect(optionValues(args, "PasswordAuthentication")).toEqual(["no"]);
+      expect(optionValues(args, "KbdInteractiveAuthentication")).toEqual(["no"]);
+    },
+  );
+
+  test.each([
+    ["does not know the algorithm", client("ssh-ed25519"), /installed OpenSSH does not support/],
+    ["cannot be started", ["/nonexistent/ssh"], /could not ask OpenSSH/],
+  ])("blocks the connection when the client %s", async (_case, sshCommand, message) => {
+    await expect(buildSystemSshArgs(host({ requireMlDsa: true }), credentialStore, { sshCommand })).rejects.toThrow(
+      message,
+    );
   });
 
   test("applies policies to noninteractive verification commands too", async () => {
     const { args } = await buildSystemSshArgs(host({ requireHybridKex: true, requireMlDsa: true }), credentialStore, {
       nonInteractiveCommand: "true",
+      sshCommand: client(ML_DSA),
     });
     expect(optionValues(args, "KexAlgorithms")).toEqual([REQUIRED_HYBRID_KEX]);
-    expect(optionValues(args, "PubkeyAcceptedAlgorithms")).toEqual([REQUIRED_ML_DSA]);
+    expect(optionValues(args, "PubkeyAcceptedAlgorithms")).toEqual([ML_DSA]);
     expect(optionValues(args, "PasswordAuthentication")).toEqual(["no"]);
     expect(optionValues(args, "ControlPath")).toEqual(["none"]);
   });
