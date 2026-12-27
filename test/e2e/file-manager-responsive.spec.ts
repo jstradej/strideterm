@@ -23,7 +23,7 @@ async function expectContained(locator: Locator) {
 
 test("Files tabs, drafts, diff and dialogs survive phone and tablet rotations", async ({ page }, testInfo) => {
   test.setTimeout(90_000);
-  const longName = "very-long-filename-component-for-responsive-testing.ts";
+  const longName = "VeryLongUnbrokenFileNameForResponsiveDialogTesting".repeat(2) + ".ts";
   const contents: Record<string, string> = {
     "package.json": '{ "name": "responsive-files" }\n',
     [longName]: "export const value = 1;\n",
@@ -167,9 +167,12 @@ test("Files tabs, drafts, diff and dialogs survive phone and tablet rotations", 
       if (size.width < 680) await page.locator(".file-manager__mobile-views").getByText("Editor").click();
       await page.getByRole("button", { name: "Close all", exact: true }).click();
       await expect(page.getByText("Close all files?", { exact: true })).toBeVisible();
+      await expectContained(page.locator(".confirm-dialog"));
+      await expect(page.locator(".confirm-dialog").getByRole("button", { name: "Cancel" })).toBeFocused();
       await expectContained(page.getByRole("button", { name: "Discard and close", exact: true }));
       await page.screenshot({ path: testInfo.outputPath(size.name + "-confirm.png") });
-      await page.getByRole("button", { name: "Cancel", exact: true }).click();
+      await page.keyboard.press("Enter");
+      await expect(page.locator(".confirm-dialog")).toHaveCount(0);
       await expect(tabs).toHaveCount(2);
     }
 

@@ -7,7 +7,7 @@
       </div>
     </div>
     <p class="sftp-conflict-dialog__message">
-      Overwrite replaces them with the new files. Skip existing keeps what is there and transfers only the rest.
+      <strong>Skip existing</strong> transfers only new files. <strong>Overwrite</strong> replaces matching files.
     </p>
     <ul class="sftp-conflict-dialog__list">
       <li v-for="path in shown" :key="path">
@@ -59,13 +59,13 @@ const shown = computed(() => props.conflicts.slice(0, 8));
 }
 
 .sftp-conflict-dialog__message {
-  margin: 0 0 8px;
+  margin: 14px 0 12px;
   font-size: 13px;
-  color: var(--muted);
+  line-height: 1.5;
 }
 
 .sftp-conflict-dialog__list {
-  margin: 0 0 12px;
+  margin: 0 0 18px;
   padding: 0;
   list-style: none;
   max-height: 180px;
@@ -73,8 +73,15 @@ const shown = computed(() => props.conflicts.slice(0, 8));
   font-size: 12px;
 }
 
+.sftp-conflict-dialog__list li {
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
 .sftp-conflict-dialog__list code {
-  word-break: break-all;
+  font-family: var(--mono, "Cascadia Mono", "JetBrains Mono", "Consolas", monospace);
 }
 
 .sftp-conflict-dialog__more {

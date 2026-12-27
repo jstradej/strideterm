@@ -147,12 +147,14 @@ export function createWorkspaceActions(ctx: WorkspaceActionsCtx) {
     confirmLabel = "OK",
     cancelLabel = "Cancel",
     danger = false,
+    focusConfirm = false,
   }: {
     title: string;
     message: string;
     confirmLabel?: string;
     cancelLabel?: string;
     danger?: boolean;
+    focusConfirm?: boolean;
   }): Promise<boolean> {
     // Preserve the currently-open overlay (e.g. SettingsDialog) so calls from
     // inside a parent dialog don't lose its state on cancel/confirm.
@@ -180,6 +182,7 @@ export function createWorkspaceActions(ctx: WorkspaceActionsCtx) {
         confirmLabel,
         cancelLabel,
         danger,
+        focusConfirm,
         onCancel: () => finish(false),
         onConfirm: () => finish(true),
       };

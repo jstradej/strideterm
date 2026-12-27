@@ -166,6 +166,7 @@ export function useCommanderTransfers(ctx: CommanderTransfersDeps) {
           confirmLabel: sending ? "Download" : "Upload",
           cancelLabel: "Cancel",
           danger: false,
+          focusConfirm: true,
         });
         if (!confirmed || !current()) return;
         const started = await sftp.transfer(
@@ -212,6 +213,7 @@ export function useCommanderTransfers(ctx: CommanderTransfersDeps) {
           confirmLabel: verb,
           cancelLabel: "Cancel",
           danger: false,
+          focusConfirm: true,
         });
         if (!confirmed) return;
       }

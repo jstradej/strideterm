@@ -62,10 +62,17 @@ async function invokeSshFile(channel: string, ...args: unknown[]): Promise<any> 
     const conflicts = Array.isArray(failure.conflicts)
       ? failure.conflicts.filter((item): item is string => typeof item === "string")
       : undefined;
-    throw Object.assign(new Error(typeof failure.message === "string" ? failure.message : "SSH file request failed."), {
-      code,
-      sshFileError: { code, ...(conflicts?.length ? { conflicts } : {}) },
-    });
+    const message = typeof failure.message === "string" ? failure.message : "SSH file request failed.";
+    const details = { code, sshFileError: { code, ...(conflicts?.length ? { conflicts } : {}) } };
+    // contextBridge drops custom fields on Error objects. Pass the conflict as data so
+    // the transfer store can construct SshFileConflictError with the destination paths.
+    if (
+      code === "conflict" &&
+      (channel === "ssh-file:commander-copy" || channel === "ssh-file:upload" || channel === "ssh-file:download")
+    ) {
+      return Promise.reject({ message, ...details });
+    }
+    throw Object.assign(new Error(message), details);
   }
   return result;
 }

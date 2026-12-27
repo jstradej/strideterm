@@ -1,15 +1,13 @@
 <template>
   <Teleport to="body">
     <dialog ref="dialog" class="fc-conflicts" aria-label="Existing files" @cancel.prevent="finish()" @keydown.stop>
-      <h3>{{ op === "copy" ? "Copy" : "Move" }} · {{ total }} {{ total === 1 ? "item" : "items" }}</h3>
-      <p>{{ route }}</p>
-      <p>
-        {{
-          op === "copy"
-            ? "These names already exist. Keep both to create numbered copies, or skip individual items."
-            : "These names already exist and will be skipped. Use Copy to keep both versions."
-        }}
+      <p class="eyebrow">Existing files</p>
+      <h2>{{ op === "copy" ? "Copy" : "Move" }} {{ total }} {{ total === 1 ? "item" : "items" }}</h2>
+      <p class="fc-conflicts__route">{{ route }}</p>
+      <p v-if="op === 'copy'">
+        <strong>Keep both</strong> creates a numbered copy. <strong>Skip</strong> leaves the existing file unchanged.
       </p>
+      <p v-else>These names already exist and will be skipped. Use Copy to keep both versions.</p>
       <ul>
         <li v-for="item in collisions" :key="item.relativePath">
           <span>{{ item.name }}</span>
@@ -30,7 +28,7 @@
         <button
           class="button button--ghost"
           type="button"
-          autofocus
+          :autofocus="op === 'move'"
           title="Cancel the entire transfer (Esc)"
           @click="finish()"
         >
@@ -39,6 +37,7 @@
         <button
           class="button"
           type="button"
+          :autofocus="op === 'copy'"
           :disabled="!count"
           title="Transfer the chosen items without replacing existing files"
           @click="finish(skipped)"
@@ -52,7 +51,7 @@
 
 <script setup lang="ts">
 import CustomSelect from "../../common/CustomSelect.vue";
-import { computed, onBeforeUnmount, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref } from "vue";
 import type { CommanderEntry } from "./commander-helpers.js";
 
 const dialog = ref<HTMLDialogElement | null>(null);
@@ -67,7 +66,7 @@ const skipped = computed(() =>
 const count = computed(() => total.value - skipped.value.length);
 let resolveChoice: ((_paths: string[] | null) => void) | undefined;
 
-function choose(action: "copy" | "move", label: string, entries: CommanderEntry[], existing: CommanderEntry[]) {
+async function choose(action: "copy" | "move", label: string, entries: CommanderEntry[], existing: CommanderEntry[]) {
   op.value = action;
   route.value = label;
   total.value = entries.length;
@@ -75,7 +74,9 @@ function choose(action: "copy" | "move", label: string, entries: CommanderEntry[
   choices.value = Object.fromEntries(
     existing.map((entry) => [entry.relativePath, action === "copy" ? "keep" : "skip"]),
   );
-  if (!dialog.value) return Promise.resolve(null);
+  // showModal chooses focus synchronously, so render the current action and count first.
+  await nextTick();
+  if (!dialog.value) return null;
   dialog.value.showModal();
   return new Promise<string[] | null>((resolve) => {
     resolveChoice = resolve;
@@ -96,39 +97,49 @@ defineExpose({ choose });
 <style scoped>
 .fc-conflicts {
   color: var(--text);
-  background: var(--panel);
+  background: var(--surface-dialog);
   border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 18px;
+  border-radius: 4px;
+  box-shadow: var(--shadow);
+  padding: 20px;
   margin: auto;
-  width: min(440px, 94vw);
+  width: min(520px, 94vw);
   overflow-wrap: anywhere;
   font-size: 13px;
 }
 .fc-conflicts::backdrop {
   background: rgb(0 0 0 / 55%);
 }
+h2 {
+  font-size: 24px;
+}
 p {
-  margin: 10px 0;
+  line-height: 1.5;
+}
+.fc-conflicts__route {
+  margin: 14px 0;
+  white-space: pre-wrap;
 }
 ul {
+  margin: 12px 0 0;
   max-height: 40vh;
   overflow: auto;
   padding: 0;
 }
-li,
-footer {
-  display: flex;
+li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  --cs-width: 9em;
   align-items: center;
   gap: 12px;
-}
-li {
-  justify-content: space-between;
+  line-height: 1.5;
   padding: 6px 0;
   border-top: 1px solid var(--border);
 }
 footer {
+  display: flex;
+  gap: 6px;
   justify-content: flex-end;
-  margin-top: 12px;
+  margin-top: 18px;
 }
 </style>

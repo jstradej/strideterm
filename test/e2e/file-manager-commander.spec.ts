@@ -311,7 +311,8 @@ test("Commander layout browses two panels, previews a file and fits every size a
       return route.fulfill({ json: {} });
     });
     await page.keyboard.press("F5");
-    await page.locator(".confirm-dialog").getByRole("button", { name: "Copy", exact: true }).click();
+    await expect(page.locator(".confirm-dialog").getByRole("button", { name: "Copy", exact: true })).toBeFocused();
+    await page.keyboard.press("Enter");
     await expect.poll(() => copyBody).toMatchObject({ fromPath: "package.json", toPath: "docs/package.json" });
     await expect(page.locator(".confirm-dialog")).toHaveCount(0);
 
@@ -330,7 +331,8 @@ test("Commander layout browses two panels, previews a file and fits every size a
       return route.fulfill({ json: {} });
     });
     await page.keyboard.press("F6");
-    await page.locator(".confirm-dialog").getByRole("button", { name: "Move", exact: true }).click();
+    await expect(page.locator(".confirm-dialog").getByRole("button", { name: "Move", exact: true })).toBeFocused();
+    await page.keyboard.press("Enter");
     await expect.poll(() => moved).toMatchObject({ fromPath: "package.json", toPath: "docs/package.json" });
     await expect(page.locator(".fc")).toBeFocused();
 
@@ -385,7 +387,10 @@ test("Commander layout browses two panels, previews a file and fits every size a
     await row(left, "package.json").dragTo(row(right, "[images]"));
     const conflicts = page.getByRole("dialog", { name: "Existing files" });
     await expect(conflicts).toContainText("docs/images");
+    await expect(conflicts.getByRole("button", { name: "Copy 1" })).toBeFocused();
+    await expectContained(conflicts);
     const action = conflicts.getByRole("button", { name: "Action for package.json" });
+    await expect(action).toHaveText("Keep both");
     await action.click();
     await conflicts.getByRole("option", { name: "Skip" }).click();
     await expect(conflicts.getByRole("button", { name: "Copy 0" })).toBeDisabled();

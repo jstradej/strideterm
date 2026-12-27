@@ -16,7 +16,12 @@
       }}</component>
     </p>
     <footer class="dialog__footer confirm-dialog__footer">
-      <button type="button" class="button button--ghost" @click="emit('cancel')">
+      <button
+        type="button"
+        class="button button--ghost"
+        :data-no-dialog-autofocus="focusConfirm && !danger ? '' : undefined"
+        @click="emit('cancel')"
+      >
         {{ cancelLabel }}
       </button>
       <button type="button" :class="['button', danger && 'button--danger']" @click="emit('confirm')">
@@ -37,6 +42,7 @@ const props = withDefaults(
     confirmLabel?: string;
     cancelLabel?: string;
     danger?: boolean;
+    focusConfirm?: boolean;
   }>(),
   {
     eyebrow: "",
@@ -69,6 +75,7 @@ const messageSegments = computed(() => toSegments(props.message));
 <style scoped>
 .confirm-dialog {
   width: min(460px, 100%);
+  overflow-wrap: anywhere;
 }
 
 .confirm-dialog__message {
@@ -79,21 +86,17 @@ const messageSegments = computed(() => toSegments(props.message));
   white-space: pre-wrap;
 }
 
-/* Branch/ref names wrapped in backticks render as subtle monospace chips so
-   they stand out from the surrounding prose and don't break mid-name. */
+/* Keep short refs together and let longer names wrap inside the dialog. */
 .confirm-dialog code {
+  display: inline-block;
+  max-width: 100%;
   font-family: var(--mono, "Cascadia Mono", "JetBrains Mono", "Consolas", monospace);
   font-size: 0.9em;
   background: rgba(var(--tint), 0.07);
   border: 1px solid rgba(255, 255, 255, 0.13);
   border-radius: 4px;
   padding: 0 5px;
-  white-space: nowrap;
-}
-
-.confirm-dialog h2 {
-  /* Allow long refs in the heading to wrap rather than overflow the dialog. */
-  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .confirm-dialog h2 code {

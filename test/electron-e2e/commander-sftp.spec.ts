@@ -12,6 +12,8 @@ test("Commander copies between a workspace and a saved Built-in SSH host", async
   const remoteDirectory = path.join(remoteRoot, "remote-here");
   const localDrop = path.join(localDirectory, "local-drop");
   const remoteDrop = path.join(remoteDirectory, "remote-drop");
+  const writeLocalNested = (text: string) => writeFile(path.join(localDirectory, "local-tree", "nested.txt"), text);
+  const remoteNested = path.join(remoteDirectory, "local-tree", "nested.txt");
   const hostName = "Commander test server";
   await Promise.all([
     mkdir(path.join(localDirectory, "local-tree"), { recursive: true }),
@@ -20,7 +22,7 @@ test("Commander copies between a workspace and a saved Built-in SSH host", async
     mkdir(remoteDrop, { recursive: true }),
   ]);
   await Promise.all([
-    writeFile(path.join(localDirectory, "local-tree", "nested.txt"), "local folder"),
+    writeLocalNested("local folder"),
     writeFile(path.join(remoteDirectory, "remote-tree", "nested.txt"), "remote folder"),
     writeFile(path.join(localDirectory, "local-drag.txt"), "local drag"),
     writeFile(path.join(remoteDirectory, "remote-drag.txt"), "remote drag"),
@@ -96,7 +98,8 @@ test("Commander copies between a workspace and a saved Built-in SSH host", async
     async function confirmCopy(direction: "Upload" | "Download", name: string) {
       const dialog = page.locator(".confirm-dialog");
       await expect(dialog.getByRole("heading", { name: direction + " " + name, exact: true })).toBeVisible();
-      await dialog.getByRole("button", { name: direction, exact: true }).click();
+      await expect(dialog.getByRole("button", { name: direction, exact: true })).toBeFocused();
+      await page.keyboard.press("Enter");
     }
     const contents = (file: string) => readFile(file, "utf8").catch(() => undefined);
 
@@ -104,8 +107,19 @@ test("Commander copies between a workspace and a saved Built-in SSH host", async
     await left.getByRole("option", { name: /local-tree/ }).click();
     await page.keyboard.press("F5");
     await confirmCopy("Upload", "local-tree");
-    await expect.poll(() => contents(path.join(remoteDirectory, "local-tree", "nested.txt"))).toBe("local folder");
+    await expect.poll(() => contents(remoteNested)).toBe("local folder");
     await expect(right.getByRole("option", { name: /local-tree/ })).toBeVisible();
+
+    // Repeating the upload must not let Enter overwrite the existing destination.
+    await writeLocalNested("changed locally");
+    await left.getByRole("option", { name: /local-tree/ }).click();
+    await page.keyboard.press("F5");
+    await confirmCopy("Upload", "local-tree");
+    await expect(page.getByTestId("sftp-conflict-dialog")).toContainText("/remote-here/local-tree");
+    await expect(page.getByTestId("sftp-conflict-cancel")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("sftp-conflict-dialog")).toHaveCount(0);
+    expect(await contents(remoteNested)).toBe("local folder");
 
     await right.getByRole("option", { name: /remote-tree/ }).click();
     await page.keyboard.press("F5");
