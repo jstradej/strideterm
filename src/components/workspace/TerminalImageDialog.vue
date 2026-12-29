@@ -10,33 +10,58 @@
       @wheel.prevent.stop="wheel"
     >
       <header>
+        <div v-if="gallery.images.length > 1" class="navigation">
+          <button
+            type="button"
+            aria-label="Previous image"
+            title="Previous image (←)"
+            :disabled="index === 0"
+            @click="show(index - 1)"
+          >
+            <ChevronLeft :size="18" />
+          </button>
+          <span aria-live="polite">{{ index + 1 }} / {{ gallery.images.length }}</span>
+          <button
+            type="button"
+            aria-label="Next image"
+            title="Next image (→)"
+            :disabled="index === gallery.images.length - 1"
+            @click="show(index + 1)"
+          >
+            <ChevronRight :size="18" />
+          </button>
+        </div>
         <span class="dimensions">{{ width }} × {{ height }}</span>
-        <button
-          type="button"
-          aria-label="Zoom out"
-          title="Zoom out (−)"
-          :disabled="scale <= minimum"
-          @click="zoom(scale / 1.25)"
-        >
-          <Minus :size="17" />
-        </button>
-        <output>{{ Math.round(scale * 100) }}%</output>
-        <button
-          type="button"
-          aria-label="Zoom in"
-          title="Zoom in (+)"
-          :disabled="scale >= MAX_SCALE"
-          @click="zoom(scale * 1.25)"
-        >
-          <Plus :size="17" />
-        </button>
-        <button type="button" title="Fit to window (0)" :aria-pressed="fitted" @click="fit">Fit</button>
-        <button type="button" title="Actual size (1)" :aria-pressed="!fitted && scale === 1" @click="actual">
-          1:1
-        </button>
-        <button type="button" aria-label="Close image" title="Close (Esc)" autofocus @click="emit('close')">
-          <X :size="18" />
-        </button>
+        <div class="zoom">
+          <button
+            type="button"
+            aria-label="Zoom out"
+            title="Zoom out (−)"
+            :disabled="scale <= minimum"
+            @click="zoom(scale / 1.25)"
+          >
+            <Minus :size="17" />
+          </button>
+          <output>{{ Math.round(scale * 100) }}%</output>
+          <button
+            type="button"
+            aria-label="Zoom in"
+            title="Zoom in (+)"
+            :disabled="scale >= MAX_SCALE"
+            @click="zoom(scale * 1.25)"
+          >
+            <Plus :size="17" />
+          </button>
+          <button type="button" title="Fit to window (0)" :aria-pressed="fitted" @click="fit">Fit</button>
+          <button type="button" title="Actual size (1)" :aria-pressed="!fitted && scale === 1" @click="actual">
+            1:1
+          </button>
+        </div>
+        <div class="actions">
+          <button type="button" aria-label="Close image" title="Close (Esc)" autofocus @click="emit('close')">
+            <X :size="18" />
+          </button>
+        </div>
       </header>
       <div
         ref="stage"
@@ -49,8 +74,7 @@
       >
         <canvas
           ref="canvas"
-          :width="width"
-          :height="height"
+          v-show="!loading"
           :style="{ transform: `translate(-50%, -50%) translate(${x}px, ${y}px) scale(${scale})` }"
         />
       </div>
@@ -60,18 +84,21 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { Minus, Plus, X } from "@lucide/vue";
+import { ChevronLeft, ChevronRight, Minus, Plus, X } from "@lucide/vue";
+import type { TerminalGallery } from "../../app/terminal-gallery.js";
 import { isTextEntryTarget } from "../../lib/text-entry.js";
 import { useNotificationStore } from "../../stores/notifications.js";
 
-const props = defineProps<{ source: HTMLImageElement | HTMLCanvasElement }>();
+const props = defineProps<{ gallery: TerminalGallery }>();
 const emit = defineEmits<{ close: [] }>();
 const notifications = useNotificationStore();
 const dialog = ref<HTMLDialogElement>();
 const stage = ref<HTMLDivElement>();
 const canvas = ref<HTMLCanvasElement>();
-const width = props.source instanceof HTMLImageElement ? props.source.naturalWidth : props.source.width;
-const height = props.source instanceof HTMLImageElement ? props.source.naturalHeight : props.source.height;
+const index = ref(props.gallery.index);
+const loading = ref(true);
+const width = ref(1);
+const height = ref(1);
 const MAX_SCALE = 16;
 const scale = ref(1);
 const fitted = ref(true);
@@ -79,10 +106,10 @@ const x = ref(0);
 const y = ref(0);
 const availableWidth = ref(0);
 const availableHeight = ref(0);
-const fitScale = computed(() => Math.min(availableWidth.value / width, availableHeight.value / height, 8));
+const fitScale = computed(() => Math.min(availableWidth.value / width.value, availableHeight.value / height.value, 8));
 const minimum = computed(() => Math.min(0.125, fitScale.value));
-const limitX = computed(() => Math.max(0, (width * scale.value - availableWidth.value) / 2));
-const limitY = computed(() => Math.max(0, (height * scale.value - availableHeight.value) / 2));
+const limitX = computed(() => Math.max(0, (width.value * scale.value - availableWidth.value) / 2));
+const limitY = computed(() => Math.max(0, (height.value * scale.value - availableHeight.value) / 2));
 
 function pan(left: number, top: number) {
   x.value = Math.max(-limitX.value, Math.min(left, limitX.value));
@@ -167,11 +194,12 @@ function keydown(event: KeyboardEvent) {
       actual();
       break;
     case "ArrowLeft":
-      pan(x.value + 60, y.value);
+    case "ArrowRight": {
+      const direction = event.key === "ArrowLeft" ? -1 : 1;
+      if (props.gallery.images.length > 1 && !event.shiftKey) void show(index.value + direction);
+      else pan(x.value - direction * 60, y.value);
       break;
-    case "ArrowRight":
-      pan(x.value - 60, y.value);
-      break;
+    }
     case "ArrowUp":
       pan(x.value, y.value + 60);
       break;
@@ -191,20 +219,36 @@ function resize() {
   else pan(x.value, y.value);
 }
 
-const observer = new ResizeObserver(resize);
-onMounted(() => {
-  // Snapshot once. The terminal may redraw, evict or move its image while the dialog is open.
+async function show(position: number) {
+  const source = props.gallery.images[position];
+  if (!source) return;
+  index.value = position;
+  pointers.clear();
+  loading.value = true;
   try {
-    const context = canvas.value!.getContext("2d");
+    if (source instanceof HTMLImageElement && !source.naturalWidth) await source.decode();
+    // A rapid key repeat can select a different image during decoding.
+    if (!canvas.value || index.value !== position) return;
+    width.value = canvas.value.width = source instanceof HTMLImageElement ? source.naturalWidth : source.width;
+    height.value = canvas.value.height = source instanceof HTMLImageElement ? source.naturalHeight : source.height;
+    const context = canvas.value.getContext("2d");
     if (!context) throw new Error("Canvas unavailable.");
-    context.drawImage(props.source, 0, 0);
-    dialog.value!.showModal();
-    resize();
-    observer.observe(stage.value!);
+    context.drawImage(source, 0, 0);
+    fit();
+    loading.value = false;
   } catch (error) {
+    if (!canvas.value || index.value !== position) return;
     emit("close");
     notifications.showError("Could not display the terminal image", error);
   }
+}
+
+const observer = new ResizeObserver(resize);
+onMounted(() => {
+  dialog.value!.showModal();
+  resize();
+  observer.observe(stage.value!);
+  void show(index.value);
 });
 
 onBeforeUnmount(() => {
@@ -234,11 +278,17 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
 }
-header {
+header,
+.navigation,
+.zoom,
+.actions {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
+}
+header {
+  flex-wrap: wrap;
   padding: max(6px, env(safe-area-inset-top)) 8px 6px;
   border-bottom: 1px solid var(--border);
   background: var(--panel-elevated);
@@ -267,7 +317,7 @@ button {
   background: var(--panel);
   cursor: pointer;
 }
-button:last-child {
+.actions {
   margin-left: auto;
 }
 button[aria-pressed="true"],
@@ -301,9 +351,15 @@ canvas {
   max-height: none;
   box-shadow: 0 3px 20px #0002;
 }
-@media (max-width: 480px) {
+@media (max-width: 740px) {
   .dimensions {
     display: none;
+  }
+}
+@media (max-width: 620px) {
+  .zoom {
+    order: 1;
+    flex-basis: 100%;
   }
 }
 </style>

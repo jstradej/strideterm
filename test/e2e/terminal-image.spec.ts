@@ -170,6 +170,63 @@ for (const mobile of [false, true]) {
         await mock.close();
       }
     });
+    test("browses Kitty and Sixel in buffer order after the terminal clears", async ({ page }) => {
+      const sessionId = "ws-frontend:panel-shell";
+      const png = readFileSync("assets/appx/StoreLogo.png", "base64");
+      const data =
+        "\x1b[?1049h\x1b[5;4H\x1b_Ga=T,t=d,f=100,c=8,r=4,C=1,i=7,m=1;" +
+        png.slice(0, 4096) +
+        "\x1b\\\x1b_Gm=0,q=2;" +
+        png.slice(4096) +
+        "\x1b\\" +
+        '\x1b[2;4H\x1bP9;1;0q"1;1;24;12#224;2;100;0;0#224!24~-!24~\x1b\\';
+      const mock = await startMockServer({ fixture: "multi-workspace", terminalReplay: { [sessionId]: data } });
+      try {
+        await openApp(page, mock);
+        const image = page.locator(`.terminal-host[data-session-id="${sessionId}"] .terminal-kitty-images img`);
+        await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(50);
+        const box = (await image.boundingBox())!;
+        const x = box.x + box.width / 2;
+        const y = box.y + box.height / 2;
+        mock.terminalInputs.length = 0;
+        if (mobile) await page.touchscreen.tap(x, y);
+        else await page.mouse.click(x, y);
+        const dialog = page.getByRole("dialog", { name: "Terminal image" });
+        const canvas = dialog.locator("canvas");
+        const prev = dialog.getByRole("button", { name: "Previous image" });
+        const next = dialog.getByRole("button", { name: "Next image" });
+        await expect(dialog.getByText("2 / 2")).toBeVisible();
+        await expect(next).toBeDisabled();
+        await expect(canvas).toHaveAttribute("width", "50");
+        await dialog.getByRole("button", { name: "1:1" }).click();
+        mock.sendTerminalData(sessionId, "\x1bc");
+        await expect(image).toHaveCount(0);
+        if (mobile) await prev.tap();
+        else await page.keyboard.press("ArrowLeft");
+        await expect(dialog.getByText("1 / 2")).toBeVisible();
+        await expect(prev).toBeDisabled();
+        await expect(canvas).toHaveAttribute("width", "24");
+        await expect(dialog.getByRole("button", { name: "Fit" })).toHaveAttribute("aria-pressed", "true");
+        await expect.poll(async () => (await readImagePixels(canvas)).red?.count).toBeGreaterThan(24 * 12);
+        if (mobile) await next.tap();
+        else await page.keyboard.press("ArrowRight");
+        await expect(canvas).toHaveAttribute("width", "50");
+        await expect(dialog.getByText("2 / 2")).toBeVisible();
+        if (!mobile) {
+          await prev.click();
+          await expect(canvas).toHaveAttribute("width", "24");
+          await page.keyboard.press("ArrowRight");
+          await expect(canvas).toHaveAttribute("width", "50");
+        }
+        expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+        await dialog.getByRole("button", { name: "Close image" }).click();
+        expect(mock.terminalInputs.filter((input) => input.sessionId === sessionId)).toEqual([]);
+        assertNoErrors(page);
+      } finally {
+        await page.close();
+        await mock.close();
+      }
+    });
     test("renders Sixel pixels in the terminal during replay", async ({ page }) => {
       const sessionId = "ws-frontend:panel-shell";
       // Codex-style transparent Sixel, solid red rectangle at the cursor.

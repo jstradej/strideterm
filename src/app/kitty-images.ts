@@ -183,6 +183,20 @@ export function attachKittyImages(term: Terminal) {
   ];
   return {
     imageAt,
+    placements() {
+      const result = [];
+      for (const { img, placement } of entries.values()) {
+        if (
+          !placement ||
+          placement.marker.isDisposed ||
+          placement.buffer !== term.buffer.active.type ||
+          !img.naturalWidth
+        )
+          continue;
+        result.push({ source: img, line: placement.marker.line, column: placement.x });
+      }
+      return result;
+    },
     encode(data: string) {
       if (!tail && !data.includes("\x1b_") && !data.endsWith("\x1b")) return data;
       const input = tail + data;

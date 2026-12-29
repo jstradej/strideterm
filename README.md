@@ -222,7 +222,7 @@ Each data directory gets its own state file, logs, credentials, and single-insta
 
 ### Terminal Renderer (WebGL)
 
-Click or tap a Kitty PNG or Sixel image in the terminal to open a full-window preview. Zoom with the wheel, a pinch or **+** and **−**. Drag or use the arrow keys to pan. Press **1** for actual size, **0** to fit the image to the window and **Esc** to close. The preview uses the pixels sent by the terminal program and leaves the terminal font size unchanged.
+Click or tap a Kitty PNG or Sixel image in the terminal to open a full-window preview. Use **←** and **→** or the on-screen arrows to browse images in terminal order. The gallery keeps the images available when you opened it, even if the program clears the screen. Zoom with the wheel, a pinch or **+** and **−**. Drag to pan, or use **Shift+←** and **Shift+→** horizontally and **↑** and **↓** vertically. Press **1** for actual size, **0** to fit the image to the window and **Esc** to close. The preview uses the pixels sent by the terminal program and leaves the terminal font size unchanged.
 
 The terminal pane uses a WebGL renderer by default — it draws the whole viewport in a single GPU call, which keeps scrolling smooth under heavy TUI traffic (Claude Code, htop, tig, lazygit, etc.). On startup strIDEterm probes WebGL2 support: it creates a test context with `failIfMajorPerformanceCaveat`, blacklists known software rasterizers (SwiftShader, llvmpipe, Microsoft Basic Render), and compiles a trivial shader. If any step fails, the terminal silently falls back to the built-in DOM renderer. Every probe result and load attempt is written to `logs/strideterm.log` under the `[renderer]` label so you can see why a fallback happened.
 

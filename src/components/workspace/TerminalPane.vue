@@ -9,7 +9,7 @@
     @terminaltap="openImage"
     @click.capture="notifications.reviewResult(sessionId)"
   >
-    <TerminalImageDialog v-if="preview" :source="preview" @close="closeImage" />
+    <TerminalImageDialog v-if="preview" :gallery="preview" @close="closeImage" />
     <TerminalAppScroll v-if="canScrollApp" :key="sessionId" @scroll-app="scrollApp" />
     <TerminalSearchOverlay :session-id="sessionId" />
     <div v-if="showStarting" class="term-starting" data-role="terminal-starting" role="status">
@@ -44,6 +44,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef, watch } from "vue";
+import { terminalGallery, type TerminalGallery } from "../../app/terminal-gallery.js";
 import { useTerminal } from "../../composables/useTerminal.js";
 import { useIsNarrow } from "../../composables/useIsNarrow.js";
 import { useTerminalPathDrop } from "../../composables/useTerminalPathDrop.js";
@@ -64,7 +65,7 @@ const termStore = useTerminalStore();
 const notifications = useNotificationStore();
 const showStarting = computed(() => props.startingAllowed === true && !termStore.hasTerminalOutput(props.sessionId));
 
-const preview = shallowRef<HTMLImageElement | HTMLCanvasElement>();
+const preview = shallowRef<TerminalGallery>();
 const overImage = ref(false);
 watch(
   () => props.sessionId,
@@ -96,10 +97,11 @@ function hoverImage(event: MouseEvent) {
 function openImage(event: MouseEvent) {
   if (event.button !== 0 || preview.value) return;
   const source = imageAt(event);
-  if (!source) return;
+  const view = termStore.views.get(props.sessionId);
+  if (!source || !view) return;
   event.preventDefault();
   event.stopPropagation();
-  preview.value = source;
+  preview.value = terminalGallery(view, source);
 }
 
 async function closeImage() {
