@@ -64,7 +64,8 @@
           <dt style="color: var(--accent); font-weight: 700">Terminal images</dt>
           <dd style="color: var(--muted)">
             Click or tap an image. Use ← and → to browse, + and − to zoom, 0 to fit, 1 for actual size and Esc to close.
-            Drag to pan or use Shift with the arrow keys.
+            Drag to pan or use Shift with the arrow keys. Use Ctrl/Cmd+C to copy and Ctrl/Cmd+S to save a PNG when
+            available.
           </dd>
           <dt style="color: var(--accent); font-weight: 700">Ctrl/Cmd + F</dt>
           <dd style="color: var(--muted)">Find text in the terminal scrollback (per-pane search bar)</dd>

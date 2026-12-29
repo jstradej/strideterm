@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { test, expect, type Locator } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import { startMockServer } from "../mock-server.js";
 import { openApp, assertNoErrors } from "./helpers.js";
 
@@ -39,6 +39,32 @@ async function readImagePixels(screen: Locator) {
       green: bounds((r, g, b) => r < 10 && g > 240 && b < 10),
     };
   }, screenshot.toString("base64"));
+}
+
+function galleryReplay() {
+  const png = readFileSync("assets/appx/StoreLogo.png", "base64");
+  return (
+    "\x1b[?1049h\x1b[5;4H\x1b_Ga=T,t=d,f=100,c=8,r=4,C=1,i=7,m=1;" +
+    png.slice(0, 4096) +
+    "\x1b\\\x1b_Gm=0,q=2;" +
+    png.slice(4096) +
+    "\x1b\\" +
+    '\x1b[2;4H\x1bP9;1;0q"1;1;24;12#224;2;100;0;0#224!24~-!24~\x1b\\'
+  );
+}
+
+async function openGallery(page: Page, sessionId: string, mobile: boolean) {
+  const screen = page.locator(`.terminal-host[data-session-id="${sessionId}"] .xterm-screen`);
+  const image = screen.locator(".terminal-kitty-images img");
+  // The Sixel decoder can finish after the PNG, especially in WebKit.
+  await expect.poll(async () => (await readImagePixels(screen)).red?.count).toBeGreaterThan(200);
+  await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(50);
+  const box = (await image.boundingBox())!;
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  if (mobile) await page.touchscreen.tap(x, y);
+  else await page.mouse.click(x, y);
+  return page.getByRole("dialog", { name: "Terminal image" });
 }
 
 for (const mobile of [false, true]) {
@@ -172,26 +198,12 @@ for (const mobile of [false, true]) {
     });
     test("browses Kitty and Sixel in buffer order after the terminal clears", async ({ page }) => {
       const sessionId = "ws-frontend:panel-shell";
-      const png = readFileSync("assets/appx/StoreLogo.png", "base64");
-      const data =
-        "\x1b[?1049h\x1b[5;4H\x1b_Ga=T,t=d,f=100,c=8,r=4,C=1,i=7,m=1;" +
-        png.slice(0, 4096) +
-        "\x1b\\\x1b_Gm=0,q=2;" +
-        png.slice(4096) +
-        "\x1b\\" +
-        '\x1b[2;4H\x1bP9;1;0q"1;1;24;12#224;2;100;0;0#224!24~-!24~\x1b\\';
+      const data = galleryReplay();
       const mock = await startMockServer({ fixture: "multi-workspace", terminalReplay: { [sessionId]: data } });
       try {
         await openApp(page, mock);
-        const image = page.locator(`.terminal-host[data-session-id="${sessionId}"] .terminal-kitty-images img`);
-        await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(50);
-        const box = (await image.boundingBox())!;
-        const x = box.x + box.width / 2;
-        const y = box.y + box.height / 2;
         mock.terminalInputs.length = 0;
-        if (mobile) await page.touchscreen.tap(x, y);
-        else await page.mouse.click(x, y);
-        const dialog = page.getByRole("dialog", { name: "Terminal image" });
+        const dialog = await openGallery(page, sessionId, mobile);
         const canvas = dialog.locator("canvas");
         const prev = dialog.getByRole("button", { name: "Previous image" });
         const next = dialog.getByRole("button", { name: "Next image" });
@@ -200,7 +212,9 @@ for (const mobile of [false, true]) {
         await expect(canvas).toHaveAttribute("width", "50");
         await dialog.getByRole("button", { name: "1:1" }).click();
         mock.sendTerminalData(sessionId, "\x1bc");
-        await expect(image).toHaveCount(0);
+        await expect(
+          page.locator(`.terminal-host[data-session-id="${sessionId}"] .terminal-kitty-images img`),
+        ).toHaveCount(0);
         if (mobile) await prev.tap();
         else await page.keyboard.press("ArrowLeft");
         await expect(dialog.getByText("1 / 2")).toBeVisible();
@@ -221,6 +235,50 @@ for (const mobile of [false, true]) {
         expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
         await dialog.getByRole("button", { name: "Close image" }).click();
         expect(mock.terminalInputs.filter((input) => input.sessionId === sessionId)).toEqual([]);
+        assertNoErrors(page);
+      } finally {
+        await page.close();
+        await mock.close();
+      }
+    });
+    test("copies and downloads original PNG pixels independently of zoom", async ({ page }) => {
+      const sessionId = "ws-frontend:panel-shell";
+      const mock = await startMockServer({
+        fixture: "multi-workspace",
+        terminalReplay: { [sessionId]: galleryReplay() },
+      });
+      try {
+        await openApp(page, mock);
+        // Capture the real ClipboardItem without changing the machine's clipboard.
+        await page.evaluate(() => {
+          Object.defineProperty(navigator.clipboard, "write", {
+            value: async ([item]: ClipboardItem[]) => {
+              const blob = await item.getType("image/png");
+              const bitmap = await createImageBitmap(blob);
+              document.body.dataset.copiedPng = [blob.type, bitmap.width, bitmap.height].join(",");
+              bitmap.close();
+            },
+          });
+        });
+        const dialog = await openGallery(page, sessionId, mobile);
+        await dialog.getByRole("button", { name: "Zoom in" }).click();
+        const copy = dialog.getByRole("button", { name: "Copy image" });
+        await expect(copy).toBeVisible();
+        if (mobile) await copy.tap();
+        else await page.keyboard.press("Control+c");
+        await expect(dialog.getByText("Image copied")).toBeVisible();
+        await expect(page.locator("body")).toHaveAttribute("data-copied-png", "image/png,50,50");
+        const previous = dialog.getByRole("button", { name: "Previous image" });
+        if (mobile) await previous.tap();
+        else await previous.click();
+        await expect(dialog.getByText("Image copied")).toHaveCount(0);
+        const download = page.waitForEvent("download", { timeout: 5000 });
+        if (mobile) await dialog.getByRole("button", { name: "Save PNG" }).tap();
+        else await page.keyboard.press("Meta+s");
+        const saved = await download;
+        expect(saved.suggestedFilename()).toBe("terminal-image-1.png");
+        const file = readFileSync(await saved.path());
+        expect([file.readUInt32BE(16), file.readUInt32BE(20)]).toEqual([24, 12]);
         assertNoErrors(page);
       } finally {
         await page.close();
@@ -273,3 +331,45 @@ for (const mobile of [false, true]) {
     });
   });
 }
+
+test.describe("Embedded phone", () => {
+  test.use({ viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true });
+  test("offers system sharing when downloads and image clipboard are unavailable", async ({ page }) => {
+    const sessionId = "ws-frontend:panel-shell";
+    const mock = await startMockServer({
+      fixture: "multi-workspace",
+      terminalReplay: { [sessionId]: galleryReplay() },
+    });
+    try {
+      await openApp(page, mock);
+      await page.evaluate(() => {
+        Object.defineProperty(window, "StridetermHost", { value: { postMessage() {} } });
+        Object.defineProperties(navigator, {
+          clipboard: { value: { write: async () => {} } },
+          canShare: { value: (data: ShareData) => data.files?.[0]?.type === "image/png" },
+          share: {
+            value: async ({ files }: ShareData) => {
+              const file = files![0];
+              const bitmap = await createImageBitmap(file);
+              document.body.dataset.sharedPng = [file.name, bitmap.width, bitmap.height].join(",");
+              bitmap.close();
+            },
+          },
+        });
+      });
+      const dialog = await openGallery(page, sessionId, true);
+      await expect(dialog.getByRole("button", { name: "Copy image" })).toHaveCount(0);
+      await expect(dialog.getByRole("button", { name: "Save PNG" })).toHaveCount(0);
+      const share = dialog.getByRole("button", { name: "Share PNG" });
+      await expect(share).toBeVisible();
+      await dialog.getByRole("button", { name: "Previous image" }).tap();
+      await share.tap();
+      await expect(page.locator("body")).toHaveAttribute("data-shared-png", "terminal-image-1.png,24,12");
+      expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      assertNoErrors(page);
+    } finally {
+      await page.close();
+      await mock.close();
+    }
+  });
+});

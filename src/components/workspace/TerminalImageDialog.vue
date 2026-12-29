@@ -58,6 +58,36 @@
           </button>
         </div>
         <div class="actions">
+          <button
+            v-if="canCopy"
+            type="button"
+            aria-label="Copy image"
+            title="Copy image (Ctrl/Cmd+C)"
+            :disabled="loading || exporting"
+            @click="exportPng('copy')"
+          >
+            <Copy :size="17" />
+          </button>
+          <button
+            v-if="canDownload"
+            type="button"
+            aria-label="Save PNG"
+            title="Save PNG (Ctrl/Cmd+S)"
+            :disabled="loading || exporting"
+            @click="exportPng('save')"
+          >
+            <Download :size="17" />
+          </button>
+          <button
+            v-if="shareFile"
+            type="button"
+            aria-label="Share PNG"
+            title="Share PNG"
+            :disabled="exporting"
+            @click="exportPng('share')"
+          >
+            <Share2 :size="17" />
+          </button>
           <button type="button" aria-label="Close image" title="Close (Esc)" autofocus @click="emit('close')">
             <X :size="18" />
           </button>
@@ -73,19 +103,21 @@
         @dblclick.prevent="toggleZoom"
       >
         <canvas
-          ref="canvas"
           v-show="!loading"
+          ref="canvas"
           :style="{ transform: `translate(-50%, -50%) translate(${x}px, ${y}px) scale(${scale})` }"
         />
       </div>
+      <span v-if="message" class="feedback" role="status">{{ message }}</span>
     </dialog>
   </Teleport>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { ChevronLeft, ChevronRight, Minus, Plus, X } from "@lucide/vue";
+import { ChevronLeft, ChevronRight, Copy, Download, Minus, Plus, Share2, X } from "@lucide/vue";
 import type { TerminalGallery } from "../../app/terminal-gallery.js";
+import { saveBlobAsDownload } from "../../lib/attachment-download.js";
 import { isTextEntryTarget } from "../../lib/text-entry.js";
 import { useNotificationStore } from "../../stores/notifications.js";
 
@@ -177,8 +209,92 @@ function move(event: PointerEvent) {
     zoom((scale.value * distance(current)) / distance(previous), middle(previous), middle(current));
 }
 
+// main.ts installs a text-only clipboard shim on insecure HTTP clients. It
+// silently ignores PNGs, so require a real clipboard before offering Copy.
+const canCopy =
+  window.isSecureContext &&
+  typeof Clipboard !== "undefined" &&
+  navigator.clipboard instanceof Clipboard &&
+  typeof navigator.clipboard.write === "function" &&
+  typeof ClipboardItem !== "undefined" &&
+  (!ClipboardItem.supports || ClipboardItem.supports("image/png"));
+const canDownload =
+  typeof window.StridetermHost?.postMessage !== "function" && "download" in document.createElement("a");
+const shareFile = ref<File>();
+const exporting = ref(false);
+const message = ref("");
+let messageTimer: ReturnType<typeof setTimeout> | undefined;
+
+function feedback(text: string) {
+  clearTimeout(messageTimer);
+  message.value = text;
+  if (text) messageTimer = setTimeout(() => (message.value = ""), 3000);
+}
+
+function png(source: HTMLCanvasElement): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    source.toBlob(
+      (blob) => (blob ? resolve(blob) : reject(new Error("Could not encode the image as PNG."))),
+      "image/png",
+    );
+  });
+}
+
+function filename(position: number) {
+  return `terminal-image-${position + 1}.png`;
+}
+
+// The phone app's WebView cannot download a blob URL. Prepare a file there
+// so the share sheet can open synchronously from the next tap.
+async function prepareShare(source: HTMLCanvasElement, position: number) {
+  if (canDownload || !navigator.share || !navigator.canShare) return;
+  try {
+    const file = new File([await png(source)], filename(position), { type: "image/png" });
+    if (canvas.value && index.value === position && navigator.canShare({ files: [file] })) shareFile.value = file;
+  } catch {
+    // Background capability check. Leave Share hidden if the WebView cannot handle this file.
+  }
+}
+
+async function exportPng(action: "copy" | "save" | "share") {
+  const source = canvas.value;
+  if (!source || loading.value || exporting.value) return;
+  const position = index.value;
+  exporting.value = true;
+  feedback("");
+  try {
+    if (action === "copy") {
+      // WebKit requires write() in the user gesture, before PNG encoding completes.
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": png(source) })]);
+      if (canvas.value && index.value === position) feedback("Image copied");
+    } else if (action === "save") {
+      saveBlobAsDownload(await png(source), filename(position));
+    } else if (shareFile.value) {
+      await navigator.share({ files: [shareFile.value] });
+    }
+  } catch (error) {
+    if (action === "share" && error instanceof DOMException && error.name === "AbortError") return;
+    const failure = `Could not ${action} the image`;
+    if (canvas.value) feedback(failure);
+    notifications.showError(failure, error);
+  } finally {
+    exporting.value = false;
+  }
+}
+
 function keydown(event: KeyboardEvent) {
-  if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing || isTextEntryTarget(event.target)) return;
+  if (event.altKey || event.isComposing || isTextEntryTarget(event.target)) return;
+  if (event.ctrlKey || event.metaKey) {
+    const key = event.key.toLowerCase();
+    if (event.shiftKey || (key !== "c" && key !== "s")) return;
+    event.preventDefault();
+    if (event.repeat) return;
+    if (key === "c" && canCopy) void exportPng("copy");
+    else if (key === "s" && canDownload) void exportPng("save");
+    else if (key === "s" && shareFile.value) void exportPng("share");
+    else feedback(key === "c" ? "Image clipboard unavailable" : "Saving unavailable on this device");
+    return;
+  }
   switch (event.key) {
     case "+":
     case "=":
@@ -223,6 +339,8 @@ async function show(position: number) {
   const source = props.gallery.images[position];
   if (!source) return;
   index.value = position;
+  shareFile.value = undefined;
+  feedback("");
   pointers.clear();
   loading.value = true;
   try {
@@ -236,6 +354,7 @@ async function show(position: number) {
     context.drawImage(source, 0, 0);
     fit();
     loading.value = false;
+    void prepareShare(canvas.value, position);
   } catch (error) {
     if (!canvas.value || index.value !== position) return;
     emit("close");
@@ -252,6 +371,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  clearTimeout(messageTimer);
   observer.disconnect();
   dialog.value?.close();
 });
@@ -328,6 +448,19 @@ button:hover {
 button:disabled {
   opacity: 0.5;
   cursor: default;
+}
+.feedback {
+  position: absolute;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--panel-elevated);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 14px;
+  font-size: 13px;
+  text-align: center;
+  pointer-events: none;
 }
 .viewport {
   flex: 1;
