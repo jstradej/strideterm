@@ -67,58 +67,20 @@ export default [
     rules: tsRules,
   },
 
-  // --- Frontend TS source files ---
+  // These rules only need syntax. In particular, linting the tests should
+  // not build a second TypeScript program containing the entire application.
   {
-    files: ["src/**/*.ts", "src/**/*.d.ts"],
+    files: [
+      "src/**/*.ts",
+      "electron/**/*.ts",
+      "config/**/*.ts",
+      "electron/**/*.cts",
+      "**/*.test.ts",
+      "test/**/*.ts",
+      "scripts/**/*.mts",
+    ],
     plugins: { "@typescript-eslint": tseslint.plugin },
-    languageOptions: {
-      parser: tseslint.parser,
-      parserOptions: { project: "./tsconfig.frontend.json" },
-    },
-    rules: tsRules,
-  },
-
-  // --- Backend TS files ---
-  {
-    files: ["electron/**/*.ts", "config/**/*.ts"],
-    plugins: { "@typescript-eslint": tseslint.plugin },
-    languageOptions: {
-      parser: tseslint.parser,
-      parserOptions: { project: "./tsconfig.backend.json" },
-    },
-    rules: tsRules,
-  },
-
-  // --- Preload (CommonJS source for sandboxed preload) ---
-  {
-    files: ["electron/**/*.cts"],
-    plugins: { "@typescript-eslint": tseslint.plugin },
-    languageOptions: {
-      parser: tseslint.parser,
-      parserOptions: { project: "./tsconfig.preload.json" },
-    },
-    rules: tsRules,
-  },
-
-  // --- Test TS files ---
-  {
-    files: ["**/*.test.ts", "test/**/*.ts"],
-    plugins: { "@typescript-eslint": tseslint.plugin },
-    languageOptions: {
-      parser: tseslint.parser,
-      parserOptions: { project: "./tsconfig.tests.json" },
-    },
-    rules: tsRules,
-  },
-
-  // --- Scripts MTS files ---
-  {
-    files: ["scripts/**/*.mts"],
-    plugins: { "@typescript-eslint": tseslint.plugin },
-    languageOptions: {
-      parser: tseslint.parser,
-      parserOptions: { project: "./tsconfig.scripts.json" },
-    },
+    languageOptions: { parser: tseslint.parser },
     rules: tsRules,
   },
 
@@ -167,25 +129,20 @@ export default [
     },
   },
 
-  // --- Type-aware promise-safety rules ---
-  // Catches the fire-and-forget / unhandled-rejection bug class a manual
-  // review pass just fixed across electron/backend/** and src/stores/**
-  // (see git history: "fix: log fire-and-forget and silently-swallowed
-  // async failures..."). Scoped to these two globs only (not repo-wide —
-  // Vue SFCs and other areas need separate handling). These rules are
-  // type-aware and rely on the parserOptions.project already configured
-  // above (tsconfig.backend.json / tsconfig.frontend.json) for the
-  // matching non-test blocks; test files are excluded here since those
-  // two tsconfigs exclude "**/*.test.ts" (covered instead by
-  // tsconfig.tests.json, which is out of scope for this rule).
-  {
-    files: ["electron/backend/**/*.ts", "src/stores/**/*.ts"],
+  // Only enable typed linting for the two TS scopes that check promises.
+  // Both production projects exclude tests.
+  ...[
+    ["electron/backend/**/*.ts", "./tsconfig.backend.json"],
+    ["src/stores/**/*.ts", "./tsconfig.frontend.json"],
+  ].map(([pattern, project]) => ({
+    files: [pattern],
     ignores: ["**/*.test.ts"],
+    languageOptions: { parserOptions: { project } },
     rules: {
       "@typescript-eslint/no-floating-promises": "error",
       "@typescript-eslint/no-misused-promises": "error",
     },
-  },
+  })),
 
   // --- Frontend (Vue + browser) ---
   {
