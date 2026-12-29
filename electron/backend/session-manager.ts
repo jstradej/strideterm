@@ -497,6 +497,16 @@ export class SessionManager extends EventEmitter {
     };
   }
 
+  /** The active workspace descriptor alone cannot describe a different window's terminals. */
+  getProcessStatusMap(): Record<string, SessionStatus> {
+    const map: Record<string, SessionStatus> = {};
+    for (const [id, session] of this.sessions) {
+      if (this.temporarySessionIds.has(id) || id.startsWith("ssh-test:")) continue;
+      map[id] = session.status;
+    }
+    return map;
+  }
+
   /** Whether each running local terminal was actually launched inside the sandbox (true) or not (false). */
   getIsolationMap(): Record<string, boolean> {
     const map: Record<string, boolean> = {};

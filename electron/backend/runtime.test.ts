@@ -1077,6 +1077,20 @@ describe("runtime integration", () => {
     expect(fixture.runtime.getTerminalReplay("backend:shell")).toEqual({ data: "" });
   });
 
+  test("a registered local or SSH session publishes state even before its first output", async () => {
+    const fixture = await createFixture();
+    fixtures.push(fixture);
+    const updates = vi.fn();
+    fixture.runtime.on("state:updated", updates);
+    fixture.sessionManager.sessions.set("backend:shell", { status: "running" });
+    fixture.sessionManager.emit("terminal:spawned", { sessionId: "backend:shell" });
+    await Promise.resolve();
+    expect(updates).toHaveBeenCalledTimes(1);
+    fixture.sessionManager.emit("terminal:ssh-ready", { sessionId: "backend:ssh" });
+    await Promise.resolve();
+    expect(updates).toHaveBeenCalledTimes(2);
+  });
+
   test("a sandboxed spawn publishes state at once, so the tab's isolated badge does not wait for another change", async () => {
     const fixture = await createFixture();
     fixtures.push(fixture);

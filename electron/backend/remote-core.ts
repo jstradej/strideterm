@@ -631,14 +631,19 @@ function scopeAttention(attention: AnyRecord | undefined, inProfile: Set<string>
   for (const [k, v] of Object.entries((attention.sessions || {}) as AnyRecord)) {
     if (inProfile.has(String((v as AnyRecord)?.workspaceId))) sessions[k] = v;
   }
-  const isolation: Record<string, boolean> = {};
-  for (const [id, value] of Object.entries((attention.isolation || {}) as Record<string, boolean>)) {
-    if (inProfile.has(id.slice(0, Math.max(0, id.lastIndexOf(":"))))) isolation[id] = value;
+  function scopeBySessionId<T>(map: Record<string, T>): Record<string, T> {
+    const result: Record<string, T> = {};
+    for (const [id, value] of Object.entries(map)) {
+      const separator = id.lastIndexOf(":");
+      if (separator > 0 && inProfile.has(id.slice(0, separator))) result[id] = value;
+    }
+    return result;
   }
   return {
     ...attention,
     sessions,
-    isolation,
+    isolation: scopeBySessionId(attention.isolation || {}),
+    ...(attention.processStatus ? { processStatus: scopeBySessionId(attention.processStatus) } : {}),
     ...(attention.byWorkspace
       ? { byWorkspace: filterByWorkspaceId(attention.byWorkspace as AnyRecord, inProfile) }
       : {}),

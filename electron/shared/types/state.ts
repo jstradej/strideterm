@@ -1045,6 +1045,8 @@ export interface AttentionState {
       lastCommandFinishedAt?: number;
     }
   >;
+  /** Process lifetime for all workspaces, including SSH. An absent key means no process. Independent of command activity. */
+  processStatus?: Record<string, "running" | "exited" | "idle">;
   /** Running local terminals: true = launched inside the sandbox, false = running outside it. Runtime-only. */
   isolation?: Record<string, boolean>;
   byWorkspace?: Record<string, AttentionBucket>;

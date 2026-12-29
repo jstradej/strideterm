@@ -251,6 +251,14 @@ export function summarizeAttention(
   };
 }
 
+// The workspace descriptor can be cached or synthetic (another window, mobile, Sessions).
+// Older desktops expose running local terminals through the isolation map only.
+function processStatus(payload: StatePayload | null | undefined, id: string, fallback: string): string {
+  const live = payload?.attention?.processStatus;
+  if (live) return live[id] ?? "idle";
+  return typeof payload?.attention?.isolation?.[id] === "boolean" ? "running" : fallback;
+}
+
 // Derive the status chip shown on a terminal tab. Backend sets activity to
 // "running" between command start and end (OSC 133;C → ;D, or agent
 // UserPromptSubmit → Stop), "done" for ~3 s after finish, then "idle".
@@ -456,11 +464,12 @@ function applyCompanionPrimaryProjection(
   if (!binding) return ordered;
 
   const signal = payload?.attention?.sessions?.[binding.sourceSessionId];
+  const status = processStatus(payload, binding.sourceSessionId, "");
   const display = terminalStatusDisplay({
     sessionId: binding.sourceSessionId,
     panelId: binding.sourcePanelId,
     title: binding.sourcePanelTitle,
-    status: "running",
+    status,
     activity: signal?.activity,
     programStatus: signal?.programStatus,
     alertKind: signal?.alertKind,
@@ -471,6 +480,7 @@ function applyCompanionPrimaryProjection(
     id: binding.viewId,
     type: "terminal",
     title: "Primary",
+    ...(status && { processRunning: status === "running" }),
     status: display.status,
     tone: display.tone,
     busy: display.busy,
@@ -660,11 +670,15 @@ export function getWorkspaceTabs({
       .map((session) => {
         const headlessJudge = getHeadlessJudgeTabMeta(activeWorkspace, payload, session.panelId);
         const signal = payload?.attention?.sessions?.[session.sessionId];
+        const status = processStatus(payload, session.sessionId, session.status);
+        // A retired session's signal disappears, but its last command can still be in the cache.
+        const activity = signal ?? (payload?.attention?.processStatus ? undefined : session);
         const disp = terminalStatusDisplay({
           ...session,
-          activity: signal?.activity ?? session.activity,
-          lastExitCode: signal ? signal.lastExitCode : session.lastExitCode,
-          programStatus: signal ? signal.programStatus : session.programStatus,
+          status,
+          activity: activity?.activity,
+          lastExitCode: activity?.lastExitCode,
+          programStatus: activity?.programStatus,
           alertKind: signal?.alertKind,
         });
         const launchedIsolated = payload?.attention?.isolation?.[session.sessionId];
@@ -683,9 +697,7 @@ export function getWorkspaceTabs({
           status: headlessJudge?.status ?? disp.status,
           tone: headlessJudge?.tone ?? disp.tone,
           busy: headlessJudge ? headlessJudge.tone === "running" : disp.busy,
-          // A remote viewer can reconstruct a workspace with cached or idle session status.
-          // Only running local PTYs appear in the live isolation map, including unsandboxed ones.
-          processRunning: session.status === "running" || typeof launchedIsolated === "boolean",
+          processRunning: status === "running",
           persistent: Boolean(panel),
           closable: true,
           ...(isolation ? { isolation } : {}),

@@ -616,6 +616,7 @@ describe("SessionManager", () => {
 
     manager.syncWithState(state);
     expect(manager.sessions.has(sessionId)).toBe(true);
+    expect(manager.getProcessStatusMap()).not.toHaveProperty(sessionId);
 
     manager.releaseTemporarySession(sessionId);
     manager.syncWithState(state);
@@ -645,6 +646,22 @@ describe("SessionManager", () => {
     const pruned = { ...state, workspaces: [{ ...state.workspaces[0], panels: [] }] };
     manager.syncWithState(pruned);
     expect(removed).toEqual([{ sessionId: "workspace-a:shell" }]);
+  });
+
+  test("a built-in SSH session publishes process status after registration even without output", async () => {
+    const sshManager = { createSession: vi.fn().mockResolvedValue(undefined) };
+    const manager = new SessionManager({ sshManager: sshManager as never });
+    const updates: unknown[] = [];
+    manager.on("terminal:ssh-ready", () => updates.push(manager.getProcessStatusMap()));
+    await manager.ensureSshSession(
+      {} as never,
+      { id: "ws-ssh" } as never,
+      { id: "remote", title: "SSH", launch: { sshHostId: "h1" } } as never,
+      "ws-ssh:remote",
+      {} as never,
+    );
+    expect(updates).toEqual([{ "ws-ssh:remote": "running" }]);
+    expect(manager.getIsolationMap()).toEqual({});
   });
 
   test("an ssh2 connection failure joins failedSpawns so its replay is cleaned up", async () => {

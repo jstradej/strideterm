@@ -201,6 +201,25 @@ test.describe("Mobile WebView at 360 px", () => {
     assertNoErrors(page);
   });
 
+  test("reports an exit and hides handoff even if the cached agent was running", async ({ page }) => {
+    mock = await startMockServer({
+      fixture: "multi-workspace",
+      patchState(payload) {
+        const session = payload.workspace.sessions.find((item: { sessionId: string }) => item.sessionId === SESSION);
+        Object.assign(session, { status: "running", activity: "running" });
+        payload.attention.processStatus = { [SESSION]: "exited" };
+      },
+    });
+    await openApp(page, mock);
+    await page.locator("[data-role='mobile-tab-picker-trigger']").tap();
+    const row = page.locator(".mobile-tab-picker__row", { hasText: "Claude Code" });
+    await expect(row.locator(".mobile-tab-picker__status")).toHaveText("exited");
+    await row.getByRole("button", { name: "Actions for Claude Code" }).tap();
+    await expect(page.getByRole("button", { name: /Add companion agent/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Hand over to another agent…" })).toHaveCount(0);
+    assertNoErrors(page);
+  });
+
   test("opens the handoff from the tab list", async ({ page }) => {
     await start("multi-workspace");
     await openApp(page, mock);

@@ -344,5 +344,7 @@ export async function ensureSshSession(
   // A live session now owns this id → clear any prior failed-spawn marker.
   this.failedSpawns.delete(sessionId);
   this.applyPendingSize(sessionId);
+  // The earlier spawn marked the replay boundary, before the connection existed.
+  this.emit("terminal:ssh-ready", { sessionId });
   return session;
 }

@@ -235,9 +235,13 @@ describe("SessionManager sandbox hooks", () => {
     const sandbox = hooks();
     const manager = new SessionManager({ sandbox });
     await manager.ensureSession(state() as never, "w:agent");
+    expect(manager.getProcessStatusMap()).toEqual({ "w:agent": "running" });
     handles[0].kill(0);
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(sandbox.release).toHaveBeenCalledWith("w:agent");
+    expect(manager.getProcessStatusMap()).toEqual({ "w:agent": "exited" });
+    manager.removeSession("w:agent");
+    expect(manager.getProcessStatusMap()).toEqual({});
   });
 
   test("releases a stopped session even if its exit arrives after a replacement starts", async () => {

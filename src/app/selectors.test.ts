@@ -20,6 +20,34 @@ import type { StatePayload, WorkspaceState } from "../../electron/shared/types/s
 import type { JiraWorkspaceViewsState } from "../../electron/shared/types/jira-workspace-views.js";
 
 describe("workspace selectors", () => {
+  test("live process state wins over a cached workspace after exit, removal and restart", () => {
+    const sessions = [
+      { sessionId: "w:old", panelId: "old", title: "Codex", status: "running", activity: "running" },
+      { sessionId: "w:gone", panelId: "gone", title: "Removed", status: "running", programStatus: "working" },
+      { sessionId: "w:new", panelId: "new", title: "Restarted", status: "exited" },
+      { sessionId: "w:ssh", panelId: "ssh", title: "SSH", status: "idle" },
+    ] as const;
+    const tabs = getWorkspaceTabs({
+      workspace: {
+        workspace: { id: "w", kind: "terminal", panels: sessions.map((s) => ({ id: s.panelId })) } as WorkspaceState,
+        sessions: [...sessions],
+      },
+      payload: {
+        attention: {
+          processStatus: { "w:old": "exited", "w:new": "running", "w:ssh": "running" },
+          isolation: { "w:new": false },
+          sessions: { "w:new": { programStatus: "question" } },
+        },
+      } as unknown as StatePayload,
+      hiddenViewIds: new Set(),
+      isContainerRunning: () => false,
+    });
+    expect(tabs.find((tab) => tab.id === "w:old")).toMatchObject({ processRunning: false, status: "exited" });
+    expect(tabs.find((tab) => tab.id === "w:gone")).toMatchObject({ processRunning: false, status: "" });
+    expect(tabs.find((tab) => tab.id === "w:new")).toMatchObject({ processRunning: true, status: "Question" });
+    expect(tabs.find((tab) => tab.id === "w:ssh")).toMatchObject({ processRunning: true, status: "" });
+  });
+
   test("renders the automation dashboard as a virtual tab rather than a terminal", () => {
     const workspace = {
       id: "auto",
@@ -726,6 +754,14 @@ describe("Companion Primary relocation projection", () => {
     expect(taskTabs("running", attention).find((t) => t.title === "Primary")!.status).toBe("running");
     const done = { attention: { sessions: { "ws-source:panel-primary": { activity: "done", lastExitCode: 1 } } } };
     expect(taskTabs("running", done).find((t) => t.title === "Primary")!.status).toBe("✗ exit 1");
+  });
+
+  test("the borrowed Primary shows a stopped process even while hosted", () => {
+    const attention = { processStatus: { "ws-source:panel-primary": "exited" } };
+    expect(taskTabs("paused", { attention }).find((t) => t.title === "Primary")).toMatchObject({
+      processRunning: false,
+      status: "exited",
+    });
   });
 
   test("terminal states return the tab: no alias, source tab back in place", () => {

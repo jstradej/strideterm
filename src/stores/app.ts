@@ -769,12 +769,12 @@ export const useAppStore = defineStore("app", () => {
     // The panel list is always rebuilt from `appState.workspaces`, never taken
     // from the cache: the cached descriptor is a snapshot of the last broadcast,
     // so a tab added / renamed / closed since then would be missing from it. The
-    // cache only contributes live per-session data (status, activity, exit code)
-    // that `appState` doesn't carry — a panel with no cache entry stays "idle".
+    // cache is only a fallback for older hosts. Current hosts send process
+    // state for every workspace, even after the last activity signal is gone.
+    const live = sourcePayload?.attention?.processStatus;
+    const cachedWorkspace = live ? undefined : _workspacePayloadCache.get(workspaceId)?.workspace;
     const cachedSessions = new Map(
-      (((_workspacePayloadCache.get(workspaceId)?.workspace as AnyApi)?.sessions || []) as AnyApi[]).map(
-        (session: AnyApi) => [session.sessionId, session],
-      ),
+      ((cachedWorkspace as AnyApi)?.sessions ?? []).map((session: AnyApi) => [session.sessionId, session]),
     );
     return {
       workspace,
@@ -792,7 +792,7 @@ export const useAppStore = defineStore("app", () => {
             command: panel.command,
             launch: panel.launch,
             startup: panel.startup,
-            status: cached?.status || "idle",
+            status: live?.[sessionId] ?? cached?.status ?? "idle",
           };
         }),
     };

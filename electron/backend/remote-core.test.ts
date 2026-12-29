@@ -567,6 +567,8 @@ describe("buildRemoteCore", () => {
 
   test("attention + taskRunner are filtered to the client's profile workspaces", () => {
     const p = fullPayload();
+    (p.attention as Rec).processStatus = { "ws1:a": "exited", "ws1:b": "running", "ws2:a": "running" };
+    (p.attention as Rec).isolation = { "ws1:b": false, "ws2:a": true };
     (p.attention as Rec).sessions = {
       "ws1:a": { sessionId: "ws1:a", workspaceId: "ws1" },
       "ws2:a": { sessionId: "ws2:a", workspaceId: "ws2" },
@@ -579,6 +581,8 @@ describe("buildRemoteCore", () => {
     p.taskRunner = { ws1: { state: "running" }, ws2: { state: "idle" } };
     const core = buildRemoteCore(p); // profile p1 (from remoteClient)
     expect(Object.keys((core.attention as Rec).sessions)).toEqual(["ws1:a"]);
+    expect((core.attention as Rec).processStatus).toEqual({ "ws1:a": "exited", "ws1:b": "running" });
+    expect((core.attention as Rec).isolation).toEqual({ "ws1:b": false });
     expect(Object.keys((core.attention as Rec).byWorkspace)).toEqual(["ws1"]);
     expect(Object.keys((core.attention as Rec).byProject)).toEqual(["ws1"]);
     expect(Object.keys(core.taskRunner)).toEqual(["ws1"]);

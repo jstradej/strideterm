@@ -193,6 +193,7 @@ export function createRuntimePayload(ctx: RuntimePayloadCtx) {
       // A session manager test double may not know about isolation; the real one always does.
       attention: {
         ...late.getAttentionSnapshot(),
+        processStatus: late.sessions.getProcessStatusMap?.(),
         isolation: typeof late.sessions.getIsolationMap === "function" ? late.sessions.getIsolationMap() : {},
       },
       jiraWorkspaceViews: shared.jiraWorkspaceViewsSnapshot(),

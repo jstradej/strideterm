@@ -498,9 +498,13 @@ export function createRuntimeTerminalEvents(ctx: RuntimeTerminalEventsCtx) {
         signal.activeSubagents = 0;
       }
       clearTerminalReplay(sessionId);
-      // The sandbox prepares asynchronously, after the broadcast that showed the tab; without a push of its own the
-      // "isolated" badge (payload.attention.isolation) waited for an unrelated state change.
-      if (payload.sandboxed === true) broadcastState();
+      // Deferred spawns can happen after the workspace broadcast. Even a silent
+      // terminal needs to publish the new process and its isolation state.
+      if (payload.sandboxed === true || sessions.sessions.get(sessionId)?.status === "running") broadcastState();
+    });
+    sessions.on("terminal:ssh-ready", ({ sessionId }: { sessionId: string }) => {
+      if (!isSshMcpSessionId(sessionId) && !isSshTestSessionId(sessionId) && !isSshKeyTransferSessionId(sessionId))
+        broadcastState();
     });
     // A panel removed from state (e.g. saveWorkspace → sessions.syncWithState)
     // permanently drops its session. Destroy its replay so removed panels don't
