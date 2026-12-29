@@ -1,3 +1,5 @@
+import { mobileSessionInfo } from "../../shared/panel-presentation.js";
+import type { WorkspaceState, PanelState } from "../../shared/types/state.js";
 import { describe, expect, test, vi } from "vitest";
 import { classifyMobileAttention, continuityPhoneIdentity, MobileContinuity } from "./mobile-continuity.js";
 import { openCombinedBase64 } from "./mobile-crypto.js";
@@ -60,6 +62,34 @@ function decrypt(sample: MobileContinuityActivity, deviceId: string) {
 }
 
 describe("desktop continuity", () => {
+  test("a return hint shares only the role and known provider of a custom-named panel", async () => {
+    const { continuity, transport, phone } = setup();
+    const workspace = {
+      kind: "task",
+      task: { workerPanelId: "panel-1", workerProviderConfig: { providerId: "claude" } },
+    } as WorkspaceState;
+    const panel = { id: "panel-1", title: "Private project", command: "claude --model private" } as PanelState;
+    const sessionInfo = mobileSessionInfo(workspace, panel);
+    expect(continuity.recordInput("local", { ...TARGET, sessionInfo })).toBe(true);
+    await continuity.publish();
+    const activities = transport.updateContinuity.mock.calls[0]![1];
+    expect(decrypt(activities[phone.deviceId]!, phone.deviceId)).toEqual({
+      ...TARGET,
+      sessionInfo: { kind: "worker", provider: "claude" },
+    });
+    expect(mobileSessionInfo({ kind: "automation" } as WorkspaceState, panel)).toEqual({
+      kind: "automation",
+      provider: "claude",
+    });
+    expect(mobileSessionInfo({} as WorkspaceState, { ...panel, launch: { kind: "ssh" } } as PanelState)).toEqual({
+      kind: "ssh",
+      provider: "claude",
+    });
+    expect(mobileSessionInfo({} as WorkspaceState, { id: "p" } as PanelState, { topicAgent: "custom" })).toEqual({
+      kind: "terminal",
+    });
+  });
+
   test("publishes real input time, merges repeated input into presence, and reuses the hint at lock", async () => {
     const { continuity, transport, phone, advance } = setup();
     expect(continuity.recordInput("local", TARGET)).toBe(true);

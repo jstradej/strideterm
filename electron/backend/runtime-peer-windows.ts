@@ -1,3 +1,4 @@
+import { mobileSessionInfo } from "../shared/panel-presentation.js";
 import { parseSessionId } from "./default-state.js";
 import {
   continuityPhoneIdentity,
@@ -55,7 +56,11 @@ export function createRuntimePeerWindows(ctx: RuntimePeerWindowsCtx) {
       descriptor?.workspaceId === workspaceId
         ? workspace.panels.find((item) => item.id === descriptor.panelId && !item.hostedBy)
         : undefined;
-    return { profileId, workspaceId, ...(panel ? { panelId: panel.id } : {}) };
+    return {
+      profileId,
+      workspaceId,
+      ...(panel ? { panelId: panel.id, sessionInfo: mobileSessionInfo(workspace, panel) } : {}),
+    };
   }
   function publishPeerDesktopInput(windowId: string, at: number, navigated = false): void {
     const backend = late.runtimePeers.getWindowBackend(windowId);

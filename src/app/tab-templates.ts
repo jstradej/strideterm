@@ -1,6 +1,6 @@
 import { parseAgentCommand } from "../../electron/shared/agent-ssh.js";
 import { PROVIDER_CHOICES } from "../../electron/shared/agent-provider-catalog.js";
-import { detectSandboxAgent } from "../../electron/shared/sandbox-eligibility.js";
+import { panelAgentProvider } from "../../electron/shared/panel-presentation.js";
 import type { PanelState, WorkspaceState } from "../../electron/shared/types/state.js";
 
 export interface TabTemplate {
@@ -32,20 +32,7 @@ export function tabAgent(
   topicAgent?: string,
   templates?: readonly TabTemplate[],
 ) {
-  const task = workspace.task;
-  const role =
-    panel && task && panel.id === task.workerPanelId
-      ? task.workerProviderConfig
-      : panel && task && panel.id === task.judgePanelId
-        ? task.judgeProviderConfig
-        : undefined;
-  const executor = workspace.automation?.executor;
-  const agentProvider =
-    role?.providerId ||
-    topicAgent ||
-    (executor?.type === "agent" && panel?.command !== "__automation-dashboard__" && executor.agent.providerId) ||
-    detectSandboxAgent(panel?.launch?.command) ||
-    detectSandboxAgent(panel?.command);
+  const agentProvider = panelAgentProvider(workspace, panel, topicAgent);
   if (!agentProvider) return {};
   if (/^\s*[\p{Extended_Pictographic}\p{S}]/u.test(title)) return { agentProvider };
   // Older templates can contain a symbolic name ("bot") instead of a glyph.

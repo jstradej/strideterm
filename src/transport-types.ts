@@ -12,6 +12,8 @@ import type {
 } from "../electron/shared/ipc-bridge.js";
 import type { InstallationNote, SaveInstallationNote, UndoInstallationNote } from "../electron/shared/sidebar-notes.js";
 import type { AttentionState, RemoteStateV2 } from "../electron/shared/types/state.js";
+import { mobileSessionInfo, type MobileSessionInfo } from "../electron/shared/panel-presentation.js";
+import type { WorkspaceState } from "../electron/shared/types/state.js";
 import { joinTabTitle } from "../electron/shared/agent-topic.js";
 import type { SshFileTransferFinished, SshFileTransferProgress } from "../electron/shared/ssh-file-events.js";
 import type { ReviewGitOperationEvent } from "../electron/shared/review-git-events.js";
@@ -196,6 +198,7 @@ export function resolveRemoteSelection(state: unknown): {
   target: RemoteTerminalReadyRequest["target"];
   workspaceName?: string;
   panelName?: string;
+  sessionInfo?: MobileSessionInfo;
 } {
   const selection = (
     state as { remoteClient?: { profileId?: unknown; activeWorkspaceId?: unknown; activeSessionId?: unknown } }
@@ -209,18 +212,18 @@ export function resolveRemoteSelection(state: unknown): {
   const workspaces = Array.isArray(appState?.workspaces) ? appState.workspaces : [];
   const activeWorkspace = workspaceId
     ? (workspaces.find((workspace) => (workspace as { id?: unknown })?.id === workspaceId) as
-        { name?: unknown; panels?: unknown[] } | undefined)
+        WorkspaceState | undefined)
     : undefined;
   const sessionId = typeof selection?.activeSessionId === "string" ? selection.activeSessionId : "";
   const candidatePanelId =
     workspaceId && sessionId.startsWith(`${workspaceId}:`) ? sessionId.slice(workspaceId.length + 1) : "";
   const activePanel = candidatePanelId
-    ? (activeWorkspace?.panels?.find((panel) => (panel as { id?: unknown }).id === candidatePanelId) as
-        { title?: unknown } | undefined)
+    ? activeWorkspace?.panels?.find((panel) => panel.id === candidatePanelId)
     : undefined;
   const workspaceName =
     typeof activeWorkspace?.name === "string" && activeWorkspace.name.trim() ? activeWorkspace.name.trim() : undefined;
-  const tabTitle = (state as { attention?: AttentionState }).attention?.sessions?.[sessionId]?.tabTitle;
+  const signal = (state as { attention?: AttentionState }).attention?.sessions?.[sessionId];
+  const tabTitle = signal?.tabTitle;
   const panelName =
     typeof activePanel?.title === "string" && activePanel.title.trim()
       ? tabTitle
@@ -231,6 +234,7 @@ export function resolveRemoteSelection(state: unknown): {
     target: { profileId, workspaceId, panelId: activePanel ? candidatePanelId : null },
     ...(workspaceName ? { workspaceName } : {}),
     ...(panelName ? { panelName } : {}),
+    ...(activeWorkspace && activePanel ? { sessionInfo: mobileSessionInfo(activeWorkspace, activePanel, signal) } : {}),
   };
 }
 

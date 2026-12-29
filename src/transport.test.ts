@@ -707,7 +707,15 @@ describe("remote transport endpoint routing", () => {
           activeSessionId: "ws1:panel-a",
           workspaceGrid: null,
         },
-        appState: { workspaces: [{ id: "ws1", name: "Project", panels: [{ id: "panel-a", title: "Codex" }] }] },
+        appState: {
+          workspaces: [
+            {
+              id: "ws1",
+              name: "Project",
+              panels: [{ id: "panel-a", title: "Codex", command: "codex --model internal-test" }],
+            },
+          ],
+        },
       },
       {
         remoteClient: {
@@ -721,7 +729,9 @@ describe("remote transport endpoint routing", () => {
           workspaces: [{ id: "ws1", name: "Project renamed", panels: [{ id: "panel-b", title: "Shell" }] }],
         },
         // The native app names the tab as the strip does, agent topic included.
-        attention: { sessions: { "ws1:panel-b": { tabTitle: { primary: "Shell", suffix: "Fix login" } } } },
+        attention: {
+          sessions: { "ws1:panel-b": { topicAgent: "claude", tabTitle: { primary: "Shell", suffix: "Fix login" } } },
+        },
       },
     ];
     globalThis.fetch = vi.fn(async () => ({ ok: true, json: async () => payloads.shift() }) as Response);
@@ -741,6 +751,7 @@ describe("remote transport endpoint routing", () => {
       workspaceName: "Project",
       panelId: "panel-a",
       panelName: "Codex",
+      sessionInfo: { kind: "agent", provider: "codex" },
     });
     expect(postMessage.mock.calls.map(([message]) => JSON.parse(message))).toContainEqual({
       type: "selection-changed",
@@ -749,6 +760,7 @@ describe("remote transport endpoint routing", () => {
       workspaceName: "Project renamed",
       panelId: "panel-b",
       panelName: "Shell (Fix login)",
+      sessionInfo: { kind: "agent", provider: "claude" },
     });
   });
 
@@ -867,6 +879,7 @@ describe("remote transport endpoint routing", () => {
       workspaceName: "Project",
       panelId: "panel-a",
       panelName: "Shell",
+      sessionInfo: { kind: "terminal" },
     });
     expect(
       messages.findIndex((message) => message.type === "selection-changed" && message.panelId === "panel-a"),

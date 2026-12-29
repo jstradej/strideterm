@@ -1,3 +1,4 @@
+import type { MobileSessionInfo } from "../../shared/panel-presentation.js";
 import { createHash } from "node:crypto";
 import type { MobileDeviceRecord } from "../../shared/types/state.js";
 import type { ExternalNotificationEvent } from "../../shared/types/notifications.js";
@@ -41,6 +42,7 @@ export interface DesktopActivityTarget {
   profileId: string;
   workspaceId: string;
   panelId?: string;
+  sessionInfo?: MobileSessionInfo;
 }
 interface DesktopActivity {
   target: DesktopActivityTarget;

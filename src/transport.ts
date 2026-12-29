@@ -554,7 +554,7 @@ export function createRemoteTransport(
     selectedWorkspaceId = nextWorkspaceId;
     const scopedWorkspace = stateRecord?.workspace?.workspace || stateRecord?.workspace?.project;
     selectedWorkspaceSnapshotId = typeof scopedWorkspace?.id === "string" ? scopedWorkspace.id : null;
-    const { target: nextTarget, workspaceName, panelName } = resolveRemoteSelection(state);
+    const { target: nextTarget, workspaceName, panelName, sessionInfo } = resolveRemoteSelection(state);
     const panelId = nextTarget.panelId;
     if (
       selectedRemoteTarget &&
@@ -573,6 +573,7 @@ export function createRemoteTransport(
         ...(workspaceName ? { workspaceName } : {}),
         ...(panelId ? { panelId } : {}),
         ...(panelName ? { panelName } : {}),
+        ...(sessionInfo ? { sessionInfo } : {}),
       });
     const rev = (state as { coreRevision?: unknown })?.coreRevision;
     if (typeof rev === "number" && rev > lastCoreRevision) lastCoreRevision = rev;
