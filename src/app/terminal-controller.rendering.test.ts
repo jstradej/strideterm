@@ -34,6 +34,46 @@ vi.mock("@xterm/addon-search", async () =>
 
 registerTerminalControllerHooks();
 
+describe("Sixel decoder startup", () => {
+  function withDelayedDecoder() {
+    vi.useFakeTimers();
+    const { controller } = buildAttachController();
+    const sessionId = "workspace-1:shell-1";
+    const view = controller.ensureTerminal(sessionId);
+    const handler = { _dec: undefined as object | undefined };
+    vi.spyOn(view.term, "loadAddon").mockImplementation((addon) => {
+      if ("onImageAdded" in addon) Object.assign(addon, { _handlers: new Map([["sixel", handler]]) });
+    });
+    controller.attachTerminalPane(sessionId, document.body.appendChild(document.createElement("div")));
+    const writes = vi.mocked(view.term.write);
+    const send = (data: string) => controller.handleTerminalData({ sessionId, data });
+    return { controller, sessionId, handler, writes, send };
+  }
+
+  test("text proceeds immediately and a split DCS holds subsequent frames in order", () => {
+    const { handler, writes, send } = withDelayedDecoder();
+    send("text");
+    send("\x1b");
+    send("Pq!4~\x1b\\");
+    send("after image");
+    vi.advanceTimersByTime(10);
+    expect(writes.mock.calls.map(([data]) => data)).toEqual(["text"]);
+    handler._dec = {};
+    vi.advanceTimersByTime(10);
+    expect(writes.mock.calls.map(([data]) => data)).toEqual(["text", "\x1b", "Pq!4~\x1b\\", "after image"]);
+  });
+
+  test("a replacement replay drops stale pending images and a missing decoder cannot stall the terminal", () => {
+    const { controller, sessionId, writes, send } = withDelayedDecoder();
+    send("\x1bPqold\x1b\\");
+    controller.handleTerminalReplay({ sessionId, data: "\x1bPqnew\x1b\\" });
+    send("tail");
+    expect(writes).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(300);
+    expect(writes.mock.calls.map(([data]) => data)).toEqual(["\x1bPqnew\x1b\\", "tail"]);
+  });
+});
+
 describe("terminal pane reattach", () => {
   test("fits the opened terminal before writing buffered startup output", () => {
     const resizeObserver = installFakeResizeObserver();

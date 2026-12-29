@@ -269,6 +269,31 @@ export function createTerminalController({
   // The parser may lag several frames behind delivery. Keep the sequence at
   // the head of xterm's write queue, not the most recently received one.
   const parsingFrames = new WeakMap<Terminal, LiveFrames>();
+
+  // The image addon starts its WebAssembly decoder asynchronously. It silently
+  // discards any Sixel whose DCS starts before the decoder is ready (notably
+  // during Firefox replay). There is no public ready event in addon-image 0.10.
+  // Keep the version-specific probe here, and never block a terminal on it.
+  const startingImages = new WeakMap<Terminal, Array<() => void>>();
+  function watchSixelStartup(term: Terminal, addon: ImageAddon) {
+    type AddonState = { _handlers?: Map<string, { _dec?: unknown }> };
+    const handler = (addon as unknown as AddonState)._handlers?.get?.("sixel");
+    if (!handler || handler._dec) return;
+    const queue: Array<() => void> = [];
+    startingImages.set(term, queue);
+    const deadline = performance.now() + 250;
+    function flush() {
+      if (!startingImages.has(term)) return;
+      if (!handler?._dec && performance.now() < deadline) {
+        setTimeout(flush, 4);
+        return;
+      }
+      startingImages.delete(term);
+      for (const write of queue) write();
+    }
+    setTimeout(flush, 0);
+  }
+
   const bufferedFrames = new Map<string, LiveFrames>();
   const bufferBoundaries = new Map<string, ReplayBoundaryState>();
   // ---------------------------------------------------------------------------
@@ -588,6 +613,7 @@ export function createTerminalController({
     parsingReplay.delete(view.term);
     view.kitty?.dispose();
     view.lastCommand?.dispose();
+    startingImages.delete(view.term);
     view.term.dispose();
     view.mount.remove();
     views.value.delete(sessionId);
@@ -1305,6 +1331,7 @@ export function createTerminalController({
           pixelLimit: 8388608,
         });
         view.term.loadAddon(sixel);
+        watchSixelStartup(view.term, sixel);
         // Avoid inspecting the terminal grid on pointer moves in text-only sessions.
         sixel.onImageAdded(() => {
           view.sixel = sixel;
@@ -1545,6 +1572,13 @@ export function createTerminalController({
   // Replays and live PTY frames share one streaming decoder per view.
   function writeOutput(view: TerminalView, data: string, onParsed?: () => void): void {
     const encoded = view.kitty?.encode(data) ?? data;
+    // A DCS introducer can straddle two frames. Once one is queued, keep
+    // everything behind it in order, including replay completion callbacks.
+    const queue = startingImages.get(view.term);
+    if (queue && (queue.length || encoded.includes("\x1bP") || encoded.includes("\x90") || encoded.endsWith("\x1b"))) {
+      queue.push(() => view.term.write(encoded, onParsed));
+      return;
+    }
     if (onParsed) view.term.write(encoded, onParsed);
     else view.term.write(encoded);
   }
@@ -1635,6 +1669,12 @@ export function createTerminalController({
     bufferBoundaries.delete(sessionId);
     const replay = { length: payload.length, onParsed };
     if (view?.opened) {
+      // A replacement snapshot supersedes writes still waiting for the decoder.
+      const queue = startingImages.get(view.term);
+      if (queue?.length) {
+        queue.length = 0;
+        parsingFrames.delete(view.term);
+      }
       view.kitty?.reset();
       view.lastCommand?.reset();
       view.term.reset();
@@ -1679,7 +1719,9 @@ export function createTerminalController({
     if (view?.opened) {
       // Clear any incomplete upload before another process reuses the pane.
       view.kitty?.reset();
-      view.term.write(PROGRAM_MODES_OFF);
+      const queue = startingImages.get(view.term);
+      if (queue?.length) queue.push(() => view.term.write(PROGRAM_MODES_OFF));
+      else view.term.write(PROGRAM_MODES_OFF);
     } else if (buffers.value.has(sessionId)) {
       appendToSessionBuffer(sessionId, PROGRAM_MODES_OFF);
     }
@@ -1687,7 +1729,9 @@ export function createTerminalController({
     outputSessions.add(sessionId);
     const line = `\r\n[process exited with code ${exitCode}]\r\n`;
     if (view?.opened) {
-      view.term.writeln(line);
+      const queue = startingImages.get(view.term);
+      if (queue?.length) queue.push(() => view.term.writeln(line));
+      else view.term.writeln(line);
     } else {
       appendToSessionBuffer(sessionId, line);
     }

@@ -10,12 +10,14 @@
       @wheel.prevent.stop="wheel"
     >
       <header>
+        <!-- Keep focus in the dialog when the clicked control becomes unavailable.
+             A disabled button drops focus and Firefox sends the next arrows to the page. -->
         <div v-if="gallery.images.length > 1" class="navigation">
           <button
             type="button"
             aria-label="Previous image"
             title="Previous image (←)"
-            :disabled="index === 0"
+            :aria-disabled="index === 0"
             @click="show(index - 1)"
           >
             <ChevronLeft :size="18" />
@@ -25,7 +27,7 @@
             type="button"
             aria-label="Next image"
             title="Next image (→)"
-            :disabled="index === gallery.images.length - 1"
+            :aria-disabled="index === gallery.images.length - 1"
             @click="show(index + 1)"
           >
             <ChevronRight :size="18" />
@@ -63,7 +65,7 @@
             type="button"
             aria-label="Copy image"
             title="Copy image (Ctrl/Cmd+C)"
-            :disabled="loading || exporting"
+            :aria-disabled="loading || exporting"
             @click="exportPng('copy')"
           >
             <Copy :size="17" />
@@ -73,7 +75,7 @@
             type="button"
             aria-label="Save PNG"
             title="Save PNG (Ctrl/Cmd+S)"
-            :disabled="loading || exporting"
+            :aria-disabled="loading || exporting"
             @click="exportPng('save')"
           >
             <Download :size="17" />
@@ -83,7 +85,7 @@
             type="button"
             aria-label="Share PNG"
             title="Share PNG"
-            :disabled="exporting"
+            :aria-disabled="exporting"
             @click="exportPng('share')"
           >
             <Share2 :size="17" />
@@ -445,7 +447,8 @@ button:hover {
   background: color-mix(in srgb, var(--accent) 15%, var(--panel));
   border-color: var(--accent);
 }
-button:disabled {
+button:disabled,
+button[aria-disabled="true"] {
   opacity: 0.5;
   cursor: default;
 }
