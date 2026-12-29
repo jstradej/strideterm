@@ -228,7 +228,7 @@ test.describe("GitLab Review pane — mocked", () => {
         .locator(".review-file-tree .gct-node__row:not(.gct-node__row--folder)", { hasText: "invoice.ts" })
         .first()
         .click();
-      await page.locator(".review-diff-monaco").waitFor({ state: "visible" });
+      await expect(page.locator(".review-diff-monaco")).toBeVisible();
       await expect(page.getByTestId("gitlab-range-note")).toBeVisible();
       // Monaco folds a narrow diff into the unified view; the original editor exists only side by side.
       await page.getByRole("button", { name: "Side-by-side" }).click();
