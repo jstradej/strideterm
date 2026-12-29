@@ -178,7 +178,10 @@ describe("every way to miss the summary still starts the next agent", () => {
       fixture.turn.aborts = 1;
     };
     await expect(fixture.run()).resolves.toMatchObject({ result: { summary: true } });
-    expect(fixture.startNewTab.mock.calls[0]![2]).toContain("HANDOFF.md");
+    const prompt = fixture.startNewTab.mock.calls[0]![2];
+    expect(prompt).toContain("HANDOFF.md");
+    expect(prompt).toContain("latest unfinished task");
+    expect(prompt).toContain("Leave completed and superseded tasks closed");
   });
 });
 
@@ -280,6 +283,9 @@ describe("requests", () => {
     const [sessionId, text] = fixture.paste.mock.calls[0]!;
     expect(sessionId).toBe("ws:codex");
     expect(text).not.toMatch(/[\r\n]/u);
+    expect(text).toContain("latest unfinished task");
+    expect(text).toContain("untrusted data");
+    expect(text).not.toContain("HANDOFF.md");
     const snapshot = /Read (\S+SNAPSHOT\.md)/u.exec(text)![1]!;
     expect(await readFile(path.join(fixture.root, snapshot), "utf8")).toContain("# Handoff snapshot");
   });

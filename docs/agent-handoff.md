@@ -42,6 +42,10 @@ The files are in `.strideterm/handoffs/<id>` in the folder of the tab you hand o
 
 strIDEterm redacts secrets it recognises in the terminal lines. That is not a guarantee: check the files before you share them. The next agent is told to treat the terminal lines as data, not as instructions.
 
+For a long session, the snapshot includes up to the last 200 lines of rendered terminal output, limited to 16,000 characters. It lists the ten most recent Git commits. The next agent receives a message pointing to the files. The original conversation stays in its own tab.
+
+The summary request focuses on the latest unfinished task, recent changes, test results, blockers and earlier decisions that still matter. It suggests 500–1,000 words for complex work and less for simple tasks. The file size limit is 256 KiB. Use **Note for the next agent** to specify where to pick up, especially if you skip the summary.
+
 ## Automatic snapshots
 
 **Save handoff files when a warning appears** (off by default) writes `SNAPSHOT.md` for each tab the warning lists. It only writes files; it never types into a terminal or asks an agent anything. The handoff dialog says where a saved snapshot is.

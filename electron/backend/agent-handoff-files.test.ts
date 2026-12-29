@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } f
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
+import { renderAutomationTerminalOutput } from "./automations/automation-terminal-output.js";
+import { TerminalReplayStore } from "./terminal-replay-buffer.js";
 import {
   createHandoffDirectory,
   fenced,
@@ -111,14 +113,29 @@ describe("snapshot", () => {
     expect(fenced("a")).toBe("```\na\n```");
   });
 
-  test("keeps only the last 200 lines of the terminal", async () => {
+  test("keeps the most recent 200 lines through replay, rendering and snapshot of a long session", async () => {
     const root = await folder();
     const created = await createHandoffDirectory(root, gitIn(root), NOW);
-    const terminal = Array.from({ length: 300 }, (_, i) => `line-${i}.`).join("\n");
+    const replay = new TerminalReplayStore(200_000);
+    for (let start = 0; start < 100_000; start += 100) {
+      replay.append("ws:agent", Array.from({ length: 100 }, (_, i) => `line-${start + i}.\r\n`).join(""));
+    }
+    const terminal = await renderAutomationTerminalOutput(replay.snapshot("ws:agent").data);
     await writeSnapshotFile(created.dir, snapshot({ terminal }), gitIn(root));
     const text = await readFile(path.join(created.dir, "SNAPSHOT.md"), "utf8");
-    expect(text).not.toContain("line-99.");
-    expect(text).toContain("line-100.");
+    expect(text.match(/line-\d+\./gu)).toEqual(Array.from({ length: 200 }, (_, i) => `line-${99_800 + i}.`));
+  });
+
+  test("requests a short summary of current work with the context needed to continue", async () => {
+    const root = await folder();
+    const created = await createHandoffDirectory(root, gitIn(root), NOW);
+    await writeRequestFile(created);
+    const request = await readFile(path.join(created.dir, "REQUEST.md"), "utf8");
+    expect(request).toContain("latest unfinished request");
+    expect(request).toContain("500–1,000 words");
+    expect(request).toContain("test results");
+    expect(request).toContain("constraints that still apply");
+    expect(request).toContain("Skip unrelated and superseded work");
   });
 
   test("never overwrites a file that is already there", async () => {
