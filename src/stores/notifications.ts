@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { ref, computed, toRaw, onScopeDispose, watch } from "vue";
+import { ref, computed, onScopeDispose, watch } from "vue";
 import { isMobileViewport } from "../composables/useIsNarrow.js";
 import type { StatePayload } from "../../electron/shared/types/state.js";
 import { hasMeaningfulUserInput } from "../../electron/shared/terminal-input.js";
@@ -8,22 +8,31 @@ import { userFacingMessage } from "../lib/error-message.js";
 import { readableGitHubFailure } from "../lib/github-failure.js";
 import { errorMessage } from "../../electron/shared/error-message.js";
 import { useAppStore } from "./app.js";
+import { createNotificationHistory } from "./notification-history.js";
+import {
+  isNotificationSnoozed,
+  isPendingNotificationQuestion,
+  needsNotificationAttention,
+  needsNotificationReview,
+  threadId,
+  type NotificationEvent,
+  type NotificationKind,
+  type NotificationSession,
+  type NotificationState,
+  type NotificationUrgency,
+} from "./notification-session.js";
 
-/**
- * Notification center state — session-grouped (Plan § 3.3.1).
- *
- * One "attention thread" per (workspaceId, panelId). Events fire over time
- * into that thread; the latest-kind determines the thread's current state.
- *
- * State machine (§ 3.3.3):
- *   waiting   — latest event is a live waiting alert, user hasn't acted
- *   finished  — latest event is a completed/exit alert, user hasn't ack'd
- *   resolved  — user clicked Jump / Dismiss, or backend cleared the alert
- *   snoozed   — (soft) user hit Snooze, thread hidden until snoozedUntil
- */
+export type { AddAlertEventPayload } from "./notification-history.js";
+export {
+  isNotificationSnoozed,
+  isPendingNotificationQuestion,
+  needsNotificationAttention,
+  needsNotificationReview,
+  notificationAttentionPriority,
+  threadId,
+  type NotificationSession as NotificationInboxSession,
+} from "./notification-session.js";
 
-const STORAGE_KEY = "strideterm-notifications-v2";
-const LEGACY_KEY = "strideterm-notifications";
 export function isMobileNotificationClient(): boolean {
   return isMobileViewport.value || isNativeNotificationClient();
 }
@@ -38,13 +47,6 @@ const PINNED_KEY = "strideterm-notifications-pinned";
 // each window captures its own arrivals/toasts, otherwise the first window
 // to see an alert would suppress the toast in its same-profile sibling.
 const SYNC_CHANNEL_NAME = "strideterm-notifications";
-const MAX_SESSIONS = 200;
-const MAX_EVENTS_PER_SESSION = 20;
-
-type NotificationState = "waiting" | "finished" | "resolved" | "snoozed";
-type NotificationUrgency = "normal" | "urgent";
-type NotificationKind =
-  "waiting" | "question" | "completed" | "subagent_done" | "info" | "review" | "error" | "warning" | string;
 
 /**
  * A toast that does not auto-dismiss. Used for errors the user must act on
@@ -69,181 +71,7 @@ export interface PersistentToast {
   at: string;
 }
 
-interface NotificationEvent {
-  id: string;
-  title: string;
-  body: string;
-  details?: { rawError?: string; workspaceTitle?: string; path?: string };
-  dedupeKey?: string;
-  kind: NotificationKind;
-  tier: number;
-  urgency: NotificationUrgency;
-  /**
-   * When the event happened. For a backend attention alert this is the
-   * alert's own `at` — NOT the renderer's capture time, which varies per
-   * window and would make the same source event look like several.
-   */
-  at: string;
-  /**
-   * Backend `alertId` this event was captured from, when it came from an
-   * attention alert. The store's exactly-once guarantee keys on it.
-   * Absent on events persisted before V2 and on non-alert sources
-   * (review/pipeline notifications, app errors) — those are never
-   * retroactively deduplicated, since their identity cannot be recovered.
-   */
-  sourceAlertId?: string;
-  /**
-   * Stable rank the SOURCE assigned this event, used only to break a tie when
-   * two events share `at` — for a back-filled approval it is the audit row id.
-   * A burst of auto-approvals inside one turn shares a millisecond, so the
-   * timestamp alone cannot order them; the durable log's own order can.
-   * Absent on live events, which arrive in order and need no tiebreak.
-   */
-  historyRank?: number;
-  /** This result has been offered for review in Alerts. */
-  reviewable?: boolean;
-  reviewed?: boolean;
-}
-
-interface NotificationSession {
-  id: string;
-  workspaceId: string;
-  workspaceName: string;
-  tabName: string;
-  viewId: string;
-  state: NotificationState;
-  tier: number;
-  urgency: NotificationUrgency;
-  category: string;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  meta: Record<string, any> | null;
-  firstAt: string;
-  latestAt: string;
-  events: NotificationEvent[];
-  snoozedUntil: number;
-}
-
-export type NotificationInboxSession = NotificationSession;
-
-const WAITING_NOTIFICATION_CATEGORIES = ["terminal", "task", "rate-limit", "sandbox", "review-trust", "usage-limit"];
-
-/**
- * Whether the current thread is an unresolved decision or an explicitly
- * identified failure. This intentionally describes classification only;
- * callers apply `isNotificationSnoozed` separately so snoozing never changes
- * the underlying meaning of a thread.
- */
-export function needsNotificationAttention(session: NotificationInboxSession): boolean {
-  return notificationAttentionPriority(session) !== null;
-}
-
-/** A completed turn or task result the user has not opened or acknowledged yet. */
-export function needsNotificationReview(session: NotificationInboxSession): boolean {
-  const latest = session.events[0];
-  return latest?.reviewable === true && !latest.reviewed && !needsNotificationAttention(session);
-}
-
-/** True only when the current unresolved event is an explicit user decision. */
-export function isPendingNotificationQuestion(session: NotificationInboxSession): boolean {
-  if (session.state !== "waiting" || !session.viewId || !WAITING_NOTIFICATION_CATEGORIES.includes(session.category)) {
-    return false;
-  }
-  if (["sandbox", "review-trust"].includes(session.category)) return true;
-  const newest = session.events[0];
-  if (newest?.kind === "question") return true;
-  // Some CLI integrations expose AskUserQuestion in the event text rather
-  // than the structured kind. Prefer the body; title is only a fallback when
-  // no body exists, matching the notification headline source.
-  const body = newest?.body?.trim() || "";
-  const source = body || newest?.title?.trim() || "";
-  return /^AskUserQuestion$/i.test(source);
-}
-
-/** Queue bucket for actionable threads: explicit decisions, waits, then review failures. */
-export function notificationAttentionPriority(session: NotificationInboxSession): 0 | 1 | 2 | null {
-  if (
-    session.state === "waiting" &&
-    Boolean(session.viewId) &&
-    WAITING_NOTIFICATION_CATEGORIES.includes(session.category)
-  ) {
-    if (isPendingNotificationQuestion(session)) return 0;
-    return 1;
-  }
-  const meta = session.meta;
-  // Older stores recorded failed runs as waiting because their dashboard has a viewId.
-  if (session.category === "automation")
-    return session.state !== "resolved" && meta?.automationFailure === true ? 2 : null;
-  if (session.state !== "finished") return null;
-  // A failed check is a concrete outstanding failure with its own destination.
-  // Later success is a separate check/thread; resolved state is the user's ack.
-  return (meta?.kind === "pipeline" && meta.checkState === "failed") ||
-    (session.category === "review" && meta?.kind === "connection-error")
-    ? 2
-    : null;
-}
-
-/** Snooze is a time gate over classification, not a lifecycle state. */
-export function isNotificationSnoozed(
-  session: Pick<NotificationInboxSession, "snoozedUntil">,
-  now = Date.now(),
-): boolean {
-  return Number.isFinite(session.snoozedUntil) && session.snoozedUntil > now;
-}
-
-interface AddEventPayload {
-  title: string;
-  body?: string;
-  details?: { rawError?: string; workspaceTitle?: string; path?: string };
-  dedupeKey?: string;
-  kind?: NotificationKind;
-  tier?: number;
-  urgency?: NotificationUrgency;
-  workspaceId?: string;
-  workspaceName?: string;
-  tabName?: string;
-  viewId?: string;
-  category?: string;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  meta?: Record<string, any> | null;
-  /** Source event time. Defaults to now for locally-originated events. */
-  occurredAt?: string;
-  /** Backend alert identity — see NotificationEvent.sourceAlertId. */
-  sourceAlertId?: string;
-  /**
-   * This event is being replayed from a durable record, not arriving live, so
-   * it may well be OLDER than what history already holds — see `addEvent`.
-   *
-   * The default insert is a prepend, which is right for a live event and wrong
-   * for a back-fill that closes a gap in more than one batch: the batches walk
-   * DOWNWARDS, so the second one carries older rows than the first, and
-   * prepending them reversed the thread, dragged `latestAt` backwards and — at
-   * the 20-event and 200-session caps — evicted the genuinely newest entries.
-   */
-  historical?: boolean;
-  /** Names the event's own thread when it belongs to no tab — see `threadId`. */
-  threadKey?: string;
-  /** Source order for tie-breaking — see NotificationEvent.historyRank. */
-  historyRank?: number;
-  reviewable?: boolean;
-}
-
-/** Payload for the alert-capture entry point, where both fields are required. */
-export interface AddAlertEventPayload extends AddEventPayload {
-  sourceAlertId: string;
-  occurredAt: string;
-}
-
 type SessionFilter = (_s: NotificationSession) => boolean;
-
-/**
- * The sort key history is ordered by, newest first — see `isNewerEntry`.
- * Both an event and a session reduce to it, so one comparison orders the
- * thread's events and the list of threads alike.
- */
-interface HistoryOrder {
-  at: string;
-  historyRank?: number;
-}
 
 /**
  * Cross-window sync messages. Ack/read state only — arrival is intentionally
@@ -257,115 +85,6 @@ type NotificationSyncMessage =
   | { type: "remove-by-view"; workspaceId: string; viewId: string }
   | { type: "remove-by-workspace"; workspaceId: string }
   | { type: "clear-sessions"; sessionIds: string[]; activityOnly?: boolean };
-
-/**
- * A thread is one tab of one workspace. An event that belongs to no tab (an app error, a sign-in alert) names its own
- * thread with `threadKey`: they used to share one per workspace, so unrelated failures piled into a single entry
- * whose header kept the name of whatever arrived first.
- */
-export function threadId(workspaceId: string, viewId: string, threadKey = ""): string {
-  return `${workspaceId || ""}:${viewId || ""}${threadKey ? `#${threadKey}` : ""}`;
-}
-
-function loadFromStorage(): NotificationSession[] {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const sessions = JSON.parse(raw) as NotificationSession[];
-      // History written before the no-tab rule in kindToState would otherwise
-      // keep a stale app error counted as "waiting for you" until dismissed.
-      for (const s of sessions) if (s.state === "waiting" && !s.viewId) s.state = "finished";
-      return separateLegacyApprovalThreads(sessions);
-    }
-  } catch {
-    // fall through
-  }
-  // Legacy flat list — drop it. The live payload will repopulate.
-  try {
-    window.localStorage.removeItem(LEGACY_KEY);
-  } catch {
-    /* no-op */
-  }
-  return [];
-}
-
-/** Move approval events out of legacy mixed tab threads without changing IDs. */
-function separateLegacyApprovalThreads(sessions: NotificationSession[]): NotificationSession[] {
-  const result: NotificationSession[] = [];
-  let migrated = false;
-  for (const session of sessions) {
-    const approvals = session.events.filter((event) => event.sourceAlertId?.startsWith("approval:"));
-    if (!approvals.length || !session.viewId) {
-      result.push(session);
-      continue;
-    }
-    const terminalEvents = session.events.filter((event) => !event.sourceAlertId?.startsWith("approval:"));
-    const approvalId = threadId(session.workspaceId, session.viewId, "approval");
-    if (!terminalEvents.length && session.id === approvalId) {
-      result.push(session);
-      continue;
-    }
-    migrated = true;
-    const profileMeta = session.meta?.profileId ? { profileId: session.meta.profileId } : null;
-    result.push({
-      ...session,
-      id: approvalId,
-      state: terminalEvents.length ? (session.state === "resolved" ? "resolved" : "finished") : session.state,
-      category: "approval",
-      meta: terminalEvents.length ? profileMeta : session.meta,
-      firstAt: approvals.at(-1)?.at || session.firstAt,
-      latestAt: approvals[0]?.at || session.latestAt,
-      events: approvals,
-      snoozedUntil: terminalEvents.length ? 0 : session.snoozedUntil,
-    });
-    if (terminalEvents.length) {
-      const terminalState =
-        session.state === "resolved" || session.snoozedUntil > Date.now()
-          ? session.state
-          : kindToState(terminalEvents[0].kind, session.viewId);
-      result.push({
-        ...session,
-        state: terminalState,
-        category: "terminal",
-        meta: profileMeta,
-        firstAt: terminalEvents.at(-1)?.at || session.firstAt,
-        latestAt: terminalEvents[0]?.at || session.latestAt,
-        events: terminalEvents,
-      });
-    }
-  }
-  if (!migrated) return sessions;
-  return result.sort((left, right) => String(right.latestAt || "").localeCompare(String(left.latestAt || "")));
-}
-
-/** Keep every actionable thread; the size limit applies to quiet history. */
-function capNotificationSessions(sessions: NotificationSession[]): NotificationSession[] {
-  if (sessions.length <= MAX_SESSIONS) return sessions;
-  const attention = new Set(
-    sessions.filter(
-      (session) =>
-        needsNotificationAttention(session) || needsNotificationReview(session) || isNotificationSnoozed(session),
-    ),
-  );
-  let activitySlots = MAX_SESSIONS - attention.size;
-  return sessions.filter((session) => {
-    if (attention.has(session)) return true;
-    if (activitySlots <= 0) return false;
-    activitySlots -= 1;
-    return true;
-  });
-}
-
-function saveToStorage(sessions: NotificationSession[]): void {
-  try {
-    // Saving a snapshot should not traverse every event through Vue's reactive
-    // getters or subscribe the calling watcher to the entire history.
-    const snapshot = capNotificationSessions(toRaw(sessions)).map((session) => toRaw(session));
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
-  } catch {
-    // Ignore storage failures.
-  }
-}
 
 function loadPinned(): boolean {
   try {
@@ -381,23 +100,6 @@ function savePinned(value: boolean): void {
   } catch {
     // Ignore storage failures.
   }
-}
-
-function kindToState(kind: NotificationKind, viewId: string, category?: string): NotificationState {
-  // A tabless event has no terminal waiting for input. Its source metadata
-  // determines whether a failure needs attention.
-  if (!viewId || category === "automation" || category === "operation") return "finished";
-  // Review activity and info/completed events don't block on user input —
-  // they land in "Finished" so the user can ack them at their convenience.
-  // SubagentStop is treated the same: a sub-agent finishing within a turn
-  // never expects user input, so it shouldn't sit in "Waiting" tying up
-  // attention.
-  //
-  // `question` falls through to "waiting" (the default): the agent is blocked
-  // on the user, which is exactly what the Waiting section is for.
-  return kind === "completed" || kind === "info" || kind === "review" || kind === "jira" || kind === "subagent_done"
-    ? "finished"
-    : "waiting";
 }
 
 function stableBackendAlertId(sourceAlertId: string | undefined): string | undefined {
@@ -419,7 +121,16 @@ function alertClearOutcome(payload: StatePayload, sessionId: string, expectedAle
 }
 
 export const useNotificationStore = defineStore("notifications", () => {
-  const sessions = ref<NotificationSession[]>(loadFromStorage());
+  const {
+    sessions,
+    saveHistory,
+    add,
+    addEvent,
+    addAlertEvent,
+    addHistoricalAlerts,
+    findEventBySourceAlertId,
+    rewriteEventBySourceAlertId,
+  } = createNotificationHistory();
   const panelOpen = ref(false);
   const pinnedPreference = ref(loadPinned());
   const pinned = computed({
@@ -476,7 +187,7 @@ export const useNotificationStore = defineStore("notifications", () => {
         }
         if (changed) {
           sessions.value = [...sessions.value];
-          saveToStorage(sessions.value);
+          saveHistory();
         }
         break;
       }
@@ -486,7 +197,7 @@ export const useNotificationStore = defineStore("notifications", () => {
         if (s && s.state !== "resolved" && currentAlertId === message.sourceAlertId) {
           s.snoozedUntil = message.snoozedUntil;
           sessions.value = [...sessions.value];
-          saveToStorage(sessions.value);
+          saveHistory();
           if (message.snoozedUntil > Date.now()) removeToastForSession(s.id);
         }
         break;
@@ -905,285 +616,13 @@ export const useNotificationStore = defineStore("notifications", () => {
   const finishedSessions = computed(() => sessions.value.filter((s) => s.state === "finished"));
   const resolvedSessions = computed(() => sessions.value.filter((s) => s.state === "resolved"));
 
-  function findSession(workspaceId: string, viewId: string, threadKey = ""): NotificationSession | undefined {
-    const id = threadId(workspaceId, viewId, threadKey);
-    return sessions.value.find((s) => s.id === id);
-  }
-
-  /**
-   * Is `left` strictly newer than `right` in the history's own ordering?
-   *
-   * `at` decides; `historyRank` only breaks a tie, and only when both sides
-   * carry one. Equal and untied counts as NOT newer, so a chronological insert
-   * of equally-stamped events preserves the order they are handed over in.
-   */
-  function isNewerEntry(left: HistoryOrder, right: HistoryOrder): boolean {
-    if (left.at !== right.at) return left.at > right.at;
-    if (typeof left.historyRank === "number" && typeof right.historyRank === "number") {
-      return left.historyRank > right.historyRank;
-    }
-    return false;
-  }
-
-  /** Where `entry` belongs in a newest-first list. */
-  function chronologicalIndex<T>(list: T[], orderOf: (_item: T) => HistoryOrder, entry: HistoryOrder): number {
-    let index = 0;
-    while (index < list.length && isNewerEntry(orderOf(list[index]), entry)) index += 1;
-    return index;
-  }
-
-  /** A session sorts by its newest event — which is `events[0]` by construction. */
-  function sessionOrder(session: NotificationSession): HistoryOrder {
-    return { at: session.latestAt, historyRank: session.events[0]?.historyRank };
-  }
-
-  /**
-   * The insert every entry point funnels through.
-   *
-   * `retained` says whether the event actually ENTERED the visible history.
-   * Both retention caps can drop a REPLAYED event outright — it is placed by
-   * its own chronology, so a row older than everything the cap keeps lands
-   * past the end — and a dropped event has to be a no-op for everything the
-   * user can see. A live event is always the newest thing in its thread, so
-   * it is always retained.
-   */
-  function insertEvent(
-    {
-      title,
-      body = "",
-      details,
-      dedupeKey,
-      kind = "info",
-      tier = 1,
-      urgency = "normal",
-      workspaceId = "",
-      workspaceName = "",
-      tabName = "",
-      viewId = "",
-      category = "terminal",
-      meta = null,
-      occurredAt = "",
-      sourceAlertId = "",
-      historical = false,
-      historyRank,
-      threadKey = "",
-      reviewable = false,
-    }: AddEventPayload,
-    persist = () => saveToStorage(sessions.value),
-  ): { event: NotificationEvent; retained: boolean } {
-    const id = threadId(workspaceId, viewId, threadKey);
-    const eventEntry: NotificationEvent = {
-      id: crypto.randomUUID(),
-      title,
-      body,
-      ...(details ? { details } : {}),
-      ...(dedupeKey ? { dedupeKey } : {}),
-      kind,
-      tier,
-      urgency,
-      at: occurredAt || new Date().toISOString(),
-      ...(sourceAlertId ? { sourceAlertId } : {}),
-      ...(typeof historyRank === "number" ? { historyRank } : {}),
-      ...(reviewable ? { reviewable: true } : {}),
-    };
-
-    const existing = findSession(workspaceId, viewId, threadKey);
-    // Does this event speak for the session as a whole? Every live event
-    // does; a replayed one only when it landed at the head of the thread.
-    let projectsSession = true;
-    if (existing) {
-      if (historical) {
-        // A replayed row is placed where it BELONGS, not at the head. Both
-        // caps then cut the genuinely oldest tail: a second back-fill batch
-        // carries older rows than the first, and prepending them used to
-        // evict the newest events of the very thread it was completing.
-        const events = [...existing.events];
-        const index = chronologicalIndex(events, (event) => event, eventEntry);
-        // The thread started earlier than history knew — the row proves it.
-        // This is deliberately the ONE thing a row outside the cap still
-        // says: a lifetime fact about the thread, not a claim about its
-        // current state.
-        const movedFirstAt = eventEntry.at < existing.firstAt;
-        if (movedFirstAt) existing.firstAt = eventEntry.at;
-        if (index >= MAX_EVENTS_PER_SESSION) {
-          // Older than all MAX_EVENTS_PER_SESSION events the cap keeps, so it
-          // is not in the visible history at all. It must therefore touch
-          // NOTHING the user can see — no state, no labels, no category, no
-          // meta, no tier/urgency, no reordering. Otherwise a replayed row
-          // nobody can point at reopens a thread the user already resolved.
-          if (movedFirstAt) persist();
-          return { event: eventEntry, retained: false };
-        }
-        events.splice(index, 0, eventEntry);
-        existing.events = events.slice(0, MAX_EVENTS_PER_SESSION);
-        // A retained replayed row that is NOT the newest one is history, not
-        // news: the session-level projection (state, labels, category, meta)
-        // describes `events[0]`, so only an event that became `events[0]`
-        // may rewrite it. Everything below is skipped for the rest.
-        projectsSession = index === 0;
-      } else {
-        existing.events = [eventEntry, ...existing.events].slice(0, MAX_EVENTS_PER_SESSION);
-      }
-      // `events[0]` is the newest by construction on both paths, so this is
-      // the live path's `eventEntry.at` unchanged — and, on the historical
-      // one, refuses to drag `latestAt` back to an older replayed row.
-      existing.latestAt = existing.events[0]?.at || existing.latestAt;
-      if (projectsSession) {
-        existing.workspaceName = workspaceName || existing.workspaceName;
-        existing.tabName = tabName || existing.tabName;
-        if (category) existing.category = category;
-        existing.meta = meta;
-        // The newest live event owns the projected lifecycle. Capture later
-        // reconciles this against all still-pending alerts in the snapshot.
-        const nextState = kindToState(kind, viewId, category);
-        existing.state = nextState;
-        // The snooze belongs to the event the user deferred. A new request in this tab is independent.
-        if (!historical) existing.snoozedUntil = 0;
-      }
-      // Tier and urgency are aggregates over the whole thread, not a picture
-      // of its newest event, so a retained older row still counts in them.
-      existing.tier = Math.min(existing.tier ?? 3, tier);
-      if (urgency === "urgent") existing.urgency = "urgent";
-      // Bubble the session to the top of the list so newest-thread-first
-      // ordering stays intuitive even without an explicit sort. A historical
-      // event bubbles only as far as its own `latestAt` earns — an older
-      // replayed row must not jump its thread over threads that are newer.
-      const others = sessions.value.filter((s) => s !== existing);
-      if (historical) others.splice(chronologicalIndex(others, sessionOrder, sessionOrder(existing)), 0, existing);
-      else others.unshift(existing);
-      sessions.value = others;
-    } else {
-      const session: NotificationSession = {
-        id,
-        workspaceId,
-        workspaceName,
-        tabName,
-        viewId,
-        state: kindToState(kind, viewId, category),
-        tier,
-        urgency,
-        category,
-        meta: meta || null,
-        firstAt: eventEntry.at,
-        latestAt: eventEntry.at,
-        events: [eventEntry],
-        snoozedUntil: 0,
-      };
-      // Same rule one level up: past MAX_SESSIONS the list drops its oldest
-      // thread, so a back-filled session older than 200 already-known ones has
-      // to land below them — prepending it evicted a newer thread instead.
-      const next = [...sessions.value];
-      const index = historical ? chronologicalIndex(next, sessionOrder, sessionOrder(session)) : 0;
-      // ...and one older than ALL of them lands past the end, where the slice
-      // below throws it away. The store never held it, so say so.
-      if (
-        index >= MAX_SESSIONS &&
-        !needsNotificationAttention(session) &&
-        !needsNotificationReview(session) &&
-        !isNotificationSnoozed(session)
-      )
-        return { event: eventEntry, retained: false };
-      next.splice(index, 0, session);
-      sessions.value = capNotificationSessions(next);
-      if (!sessions.value.includes(session)) return { event: eventEntry, retained: false };
-    }
-
-    persist();
-    return { event: eventEntry, retained: true };
-  }
-
-  /** The event itself, for the many call sites that cannot be dropped. */
-  function addEvent(payload: AddEventPayload): NotificationEvent {
-    return insertEvent(payload).event;
-  }
-
-  // Back-compat alias for existing call sites.
-  function add(payload: AddEventPayload): NotificationEvent {
-    return addEvent(payload);
-  }
-
-  /** The already-recorded event for this backend alert, if there is one. */
-  function findEventBySourceAlertId(sourceAlertId: string): NotificationEvent | null {
-    if (!sourceAlertId) return null;
-    for (const session of sessions.value) {
-      for (const event of session.events) {
-        if (event.sourceAlertId === sourceAlertId) return event;
-      }
-    }
-    return null;
-  }
-
-  /**
-   * Exactly-once entry point for backend attention alerts (V2 plan, Fáze 2).
-   *
-   * One backend `addProjectAlert()` produces at most ONE event in this
-   * history, no matter how many times the alert comes back in a payload — a
-   * rebroadcast, a reconnect, a renderer-side cache replay, a remounted
-   * capture composable or a second window all carry the same `alertId`.
-   *
-   * The whole history is searched BEFORE anything is touched, so a duplicate
-   * is completely side-effect free: no append, no thread-state change, no
-   * bubbling, no `latestAt` move — and the caller, seeing `inserted: false`,
-   * fires no toast, no sound and no OS notification.
-   *
-   * A genuinely new alert on the same panel carries a NEW `alertId`, so it
-   * inserts a second event and keeps the intended reopen semantics for an
-   * already-resolved thread.
-   *
-   * `inserted` means the event is IN the history, not merely that it was new:
-   * a replayed row older than everything the 20-event or 200-session cap
-   * keeps is dropped by the cap, and reports `inserted: false` for the same
-   * reason a duplicate does — nothing was added for the user to see.
-   */
-  function addAlertEvent(payload: AddAlertEventPayload): { event: NotificationEvent; inserted: boolean } {
-    const duplicate = findEventBySourceAlertId(payload.sourceAlertId);
-    if (duplicate) return { event: duplicate, inserted: false };
-    const { event, retained } = insertEvent(payload);
-    return { event, inserted: retained };
-  }
-
-  /** Index previous approvals once and save the batch once, including any
-   * progress before an interrupted replay is retried. */
-  function addHistoricalAlerts(events: AddAlertEventPayload[]): void {
-    if (!events.length) return;
-    const known = new Set(sessions.value.flatMap((s) => s.events.map((event) => event.sourceAlertId)));
-    let changed = false;
-    const markChanged = () => {
-      changed = true;
-    };
-    try {
-      for (const event of events) {
-        if (known.has(event.sourceAlertId)) continue;
-        known.add(event.sourceAlertId);
-        insertEvent({ ...event, historical: true }, markChanged);
-      }
-    } finally {
-      if (changed) saveToStorage(sessions.value);
-    }
-  }
-
-  /**
-   * Rewrites what an entry says once its outcome is known (a request that was waiting got an answer). Only the
-   * text and kind change: the entry keeps its place in the thread, and the thread's state stays the caller's call.
-   */
-  function rewriteEventBySourceAlertId(
-    sourceAlertId: string,
-    patch: { title: string; body: string; kind: NotificationKind },
-  ): void {
-    const event = findEventBySourceAlertId(sourceAlertId);
-    if (!event) return;
-    Object.assign(event, patch);
-    sessions.value = [...sessions.value];
-    saveToStorage(sessions.value);
-  }
-
   function setState(sessionRef: string | NotificationSession, newState: NotificationState): void {
     const s = typeof sessionRef === "string" ? sessions.value.find((x) => x.id === sessionRef) : sessionRef;
     if (!s) return;
     s.state = newState;
     if (newState === "resolved") s.snoozedUntil = 0;
     sessions.value = [...sessions.value];
-    saveToStorage(sessions.value);
+    saveHistory();
     const sourceAlertId = s.events[0]?.sourceAlertId;
     broadcastSync({ type: "set-state", sessionIds: [s.id], state: newState, ...(sourceAlertId && { sourceAlertId }) });
     if (newState === "resolved") removeToastForSession(s.id);
@@ -1197,7 +636,7 @@ export const useNotificationStore = defineStore("notifications", () => {
       removeToastForSession(session.id);
     }
     sessions.value = [...sessions.value];
-    saveToStorage(sessions.value);
+    saveHistory();
   }
 
   function markNotificationReviewed(sessionId: string, sourceAlertId?: string): void {
@@ -1261,7 +700,7 @@ export const useNotificationStore = defineStore("notifications", () => {
     if (!s) return;
     s.snoozedUntil = Date.now() + ms;
     sessions.value = [...sessions.value];
-    saveToStorage(sessions.value);
+    saveHistory();
     broadcastSync({
       type: "snooze",
       sessionId: s.id,
@@ -1277,7 +716,7 @@ export const useNotificationStore = defineStore("notifications", () => {
     if (!s || s.snoozedUntil === 0) return;
     s.snoozedUntil = 0;
     sessions.value = [...sessions.value];
-    saveToStorage(sessions.value);
+    saveHistory();
     broadcastSync({ type: "snooze", sessionId: s.id, snoozedUntil: 0, sourceAlertId: s.events[0]?.sourceAlertId });
   }
 
@@ -1292,7 +731,7 @@ export const useNotificationStore = defineStore("notifications", () => {
     }
     if (changedIds.length > 0) {
       sessions.value = [...sessions.value];
-      saveToStorage(sessions.value);
+      saveHistory();
       broadcastSync({ type: "set-state", sessionIds: changedIds, state: "resolved" });
     }
   }
@@ -1387,7 +826,7 @@ export const useNotificationStore = defineStore("notifications", () => {
         .map((s) => ({ ...s, events: s.events.filter((ev) => ev.id !== sessionIdOrEventId) }))
         .filter((s) => s.events.length > 0);
     }
-    saveToStorage(sessions.value);
+    saveHistory();
   }
 
   function remove(sessionIdOrEventId: string): void {
@@ -1409,7 +848,7 @@ export const useNotificationStore = defineStore("notifications", () => {
     const next = sessions.value.filter((s) => !doomed(s));
     if (next.length === sessions.value.length) return false;
     sessions.value = next;
-    saveToStorage(sessions.value);
+    saveHistory();
     return true;
   }
 
@@ -1502,7 +941,7 @@ export const useNotificationStore = defineStore("notifications", () => {
       removedIds = sessions.value.map((s) => s.id);
       sessions.value = [];
     }
-    saveToStorage(sessions.value);
+    saveHistory();
     // Broadcast explicit ids — a blanket "clear everything" would also wipe
     // OTHER-profile sessions a sibling window holds that this window never saw.
     if (removedIds.length > 0) {
@@ -1759,7 +1198,7 @@ export const useNotificationStore = defineStore("notifications", () => {
       sessions.value = [existingSession, ...sessions.value.filter((session) => session !== existingSession)].sort(
         (a, b) => b.latestAt.localeCompare(a.latestAt),
       );
-      saveToStorage(sessions.value);
+      saveHistory();
     }
     // Mirror to the dock so a quick "X" on the toast doesn't lose the error
     // entirely — the user can still find it later in the notification panel.
