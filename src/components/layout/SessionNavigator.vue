@@ -440,7 +440,10 @@ const found = computed<Row[]>(() => {
     });
     for (const tab of tabs) {
       const panel = panels.find((item) => tab.id === ws.id + ":" + item.id);
-      const signal = payload?.attention?.sessions?.[tab.id];
+      // The attached Primary replaces its source tab. Activity and notifications
+      // still use the real session id, while navigation uses the visible view id.
+      const sessionId = tabSessionId(tab);
+      const signal = payload?.attention?.sessions?.[sessionId];
       const agent = tab.agentProvider;
       const { icon, kind, taskRole } = tabKind(
         ws,
@@ -449,12 +452,11 @@ const found = computed<Row[]>(() => {
         automated,
         !!(agent || signal?.agentLike || signal?.tabTitle),
       );
-      // A borrowed tab shows a terminal that is listed under its own workspace.
-      const terminal = !tab.borrowed && (tab.type === "terminal" || tab.type === "headless-judge");
+      const terminal = tab.type === "terminal" || tab.type === "headless-judge";
       const running = terminal && tab.busy === true;
       const blocked =
         terminal && (BLOCKED.includes(signal?.programStatus || "") || (!running && signal?.alertKind === "question"));
-      const pendingThread = tab.borrowed ? undefined : waiting.get(tab.id);
+      const pendingThread = waiting.get(sessionId);
       // A task result already has the "Review task result" row.
       const thread = pendingThread?.id === alert?.id ? undefined : pendingThread;
       // A new turn is already running, so the previous result no longer waits.
@@ -484,7 +486,7 @@ const found = computed<Row[]>(() => {
         workspaceId: ws.id,
         destination: automationTab ? title : `${title} / ${tab.title}`,
         viewId: tab.id,
-        sessionId: tab.type === "terminal" ? tabSessionId(tab) : undefined,
+        sessionId: tab.type === "terminal" ? sessionId : undefined,
         icon,
         kind,
         title: managed ? title : tab.title,

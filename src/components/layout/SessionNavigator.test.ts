@@ -197,6 +197,54 @@ describe("SessionNavigator", () => {
     wrapper.unmount();
   });
 
+  it("filters a relocated Primary by its source session and opens its visible tab", async () => {
+    const store = useAppStore();
+    seedWorkspace(store, { Agent: { activity: "running" } });
+    const payload = store.payload!;
+    const here = payload.appState.workspaces[0];
+    store.payload = {
+      ...payload,
+      appState: {
+        ...payload.appState,
+        workspaces: [
+          here,
+          {
+            ...here,
+            id: "task",
+            name: "Reviewer",
+            kind: "task",
+            task: { mode: "attached", state: "running", workerWorkspaceId: "here", workerPanelId: "Agent" },
+            panels: [{ id: "review", title: "Reviewer", command: "codex" }],
+          },
+        ],
+      },
+    } as unknown as NonNullable<typeof store.payload>;
+    const workspace = vi.spyOn(store, "activateWorkspaceInGrid").mockResolvedValue();
+    const activate = vi.spyOn(store, "activateView").mockResolvedValue();
+    const wrapper = mount(SessionNavigator, { props: { open: true } });
+    const input = wrapper.get("input");
+    const options = () => wrapper.findAll('[role="option"]').map((row) => row.get(".navigator__title").text());
+    await input.trigger("keydown", { key: "Tab" });
+    expect(options()).toEqual(["Primary"]);
+    expect(wrapper.get(".navigator__kind").text()).toBe("Task · Primary");
+    const attention = store.payload!.attention!;
+    store.payload = {
+      ...store.payload!,
+      attention: {
+        ...attention,
+        sessions: { "here:Agent": { ...attention.sessions["here:Agent"], programStatus: "question" } },
+      },
+    };
+    await input.trigger("keydown", { key: "Tab" });
+    expect(options()).toEqual(["Primary"]);
+    expect(wrapper.get(".navigator__status").text()).toBe("question");
+    await input.trigger("keydown", { key: "Enter" });
+    await wrapper.vm.$nextTick();
+    expect(workspace).toHaveBeenCalledWith("task");
+    expect(activate).toHaveBeenCalledWith("attached-primary:task");
+    wrapper.unmount();
+  });
+
   it("filters to running terminals and to tabs that need the user", async () => {
     const store = useAppStore();
     seedWorkspace(store, {
