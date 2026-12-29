@@ -427,7 +427,19 @@ export function attachTerminalTouch(ctx: TerminalTouchCtx) {
         const lift = e.changedTouches[0];
         const dx = Math.abs(lift.clientX - touch.startX);
         const dy = Math.abs(lift.clientY - touch.startY);
-        if (dx < 10 && dy < 10) {
+        if (dx < 10 && dy < 10 && touch.maxMoveX < 10 && touch.maxMoveY < 10) {
+          // Give the pane the same opportunity as desktop mousedown before a tap
+          // becomes a link activation or a mouse report to the running program.
+          const tap = new MouseEvent("terminaltap", {
+            clientX: lift.clientX,
+            clientY: lift.clientY,
+            bubbles: true,
+            cancelable: true,
+          });
+          if (!mount.dispatchEvent(tap)) {
+            touch.mode = "none";
+            return;
+          }
           // Desktop touchscreen tap: focus the terminal for direct typing —
           // first, so the click lands in an already focused terminal.
           if (!touchClient && touch.mode === "scroll") term.focus();

@@ -49,6 +49,7 @@ import type { TerminalTextSnapshot, TerminalTextSnapshotOptions } from "./termin
 export interface TerminalView {
   lastCommand?: ReturnType<typeof trackLastCommandOutput>;
   kitty?: ReturnType<typeof attachKittyImages>;
+  sixel?: ImageAddon;
   mount: HTMLDivElement;
   term: Terminal;
   fitAddon: FitAddon;
@@ -1296,15 +1297,18 @@ export function createTerminalController({
       // Install before replay, once per terminal. The Sixel decoder uses WebAssembly.
       try {
         // attachKittyImages owns PNG transfers. Only Sixel goes through ImageAddon.
-        view.term.loadAddon(
-          new ImageAddon({
-            kittySupport: false,
-            sixelSupport: true,
-            iipSupport: false,
-            storageLimit: 32,
-            pixelLimit: 8388608,
-          }),
-        );
+        const sixel = new ImageAddon({
+          kittySupport: false,
+          sixelSupport: true,
+          iipSupport: false,
+          storageLimit: 32,
+          pixelLimit: 8388608,
+        });
+        view.term.loadAddon(sixel);
+        // Avoid inspecting the terminal grid on pointer moves in text-only sessions.
+        sixel.onImageAdded(() => {
+          view.sixel = sixel;
+        });
       } catch (error) {
         api.logRenderer?.("warn", "Sixel initialization failed", { error: String(error) });
       }

@@ -144,6 +144,20 @@ export function attachKittyImages(term: Terminal) {
     for (const id of entries.keys()) remove(id, true);
   }
 
+  function imageAt(clientX: number, clientY: number) {
+    // Test front to back and exclude the empty parts of an object-fit:contain placement.
+    for (let node = layer.lastElementChild; node; node = node.previousElementSibling) {
+      if (!(node instanceof HTMLImageElement) || node.style.display === "none" || !node.naturalWidth) continue;
+      const box = node.getBoundingClientRect();
+      const scale = Math.min(box.width / node.naturalWidth, box.height / node.naturalHeight);
+      if (
+        Math.abs(clientX - box.left - box.width / 2) < (node.naturalWidth * scale) / 2 &&
+        Math.abs(clientY - box.top - box.height / 2) < (node.naturalHeight * scale) / 2
+      )
+        return node;
+    }
+  }
+
   // xterm 6 ignores APC. Translate just the Kitty introducer to an internal
   // DCS so xterm delivers each command in order at the actual cursor position.
   const subscriptions = [
@@ -168,6 +182,7 @@ export function attachKittyImages(term: Terminal) {
     term.onWriteParsed(render),
   ];
   return {
+    imageAt,
     encode(data: string) {
       if (!tail && !data.includes("\x1b_") && !data.endsWith("\x1b")) return data;
       const input = tail + data;

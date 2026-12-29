@@ -60,7 +60,7 @@ for (const mobile of [false, true]) {
         const send = (data: string) => mock.sendTerminalData(sessionId, data);
         const command = (args: string, part = "") => "\x1b_G" + args + ";" + part + "\x1b\\";
         const image = host.locator(".terminal-kitty-images img");
-        send("\x1b[?1049h\x1b[2;3H\x1b");
+        send("\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[2;3H\x1b");
         const chunks = png.match(/.{1,4096}/g)!;
         for (const [index, part] of chunks.entries()) {
           const prefix = index === 0 ? "a=T,t=d,f=100,c=16,r=8,C=1,i=49408," : "";
@@ -91,6 +91,59 @@ for (const mobile of [false, true]) {
             })
             .toEqual([x, y, width, height].map((value) => expect.closeTo(value, 1)));
         await expectPlacement(2, 1, 16, 8);
+        const dialog = page.getByRole("dialog", { name: "Terminal image" });
+        const canvas = dialog.locator("canvas");
+        const box = (await image.boundingBox())!;
+        const x = box.x + box.width / 2;
+        const y = box.y + box.height / 2;
+        mock.terminalInputs.length = 0;
+        if (mobile) await page.touchscreen.tap(x, y);
+        else {
+          await page.mouse.move(x, y);
+          await expect(host.locator(".xterm-screen")).toHaveCSS("cursor", "zoom-in");
+          await page.mouse.click(x, y);
+        }
+        await expect(dialog).toBeVisible();
+        await expect(canvas).toHaveAttribute("width", "1024");
+        const fitted = (await canvas.boundingBox())!;
+        expect(fitted.width).toBeGreaterThan(box.width);
+        if (mobile) {
+          const cdp = await page.context().newCDPSession(page);
+          const points = (distance: number) => [195 - distance, 195 + distance].map((x, id) => ({ x, y: 430, id }));
+          await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: points(40) });
+          await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: points(85) });
+          await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+          await cdp.detach();
+        } else {
+          await page.mouse.move(640, 350);
+          await page.mouse.wheel(0, -180);
+        }
+        await expect.poll(async () => (await canvas.boundingBox())!.width).toBeGreaterThan(fitted.width);
+        await dialog.getByRole("button", { name: "1:1" }).click();
+        await expect(dialog.locator("output")).toHaveText("100%");
+        await expect.poll(async () => (await canvas.boundingBox())!.width).toBeCloseTo(1024);
+        if (!mobile) {
+          await page.keyboard.press("+");
+          await expect(dialog.locator("output")).toHaveText("125%");
+          const top = (await canvas.boundingBox())!.y;
+          await page.mouse.move(600, 300);
+          await page.mouse.down();
+          await page.mouse.move(600, 380);
+          await page.mouse.up();
+          await expect.poll(async () => (await canvas.boundingBox())!.y).toBeCloseTo(top + 80);
+          await page.keyboard.press("0");
+          await expect.poll(async () => (await canvas.boundingBox())!.width).toBeCloseTo(fitted.width);
+          await page.keyboard.press("Escape");
+        } else await dialog.getByRole("button", { name: "Close image" }).tap();
+        await expect(dialog).toHaveCount(0);
+        await expectPlacement(2, 1, 16, 8);
+        // Opening and zooming must not also click, scroll or type into a mouse-tracking TUI.
+        expect(mock.terminalInputs.filter((input) => input.sessionId === sessionId)).toEqual([]);
+        const nextToImage = box.x + box.width + 12;
+        if (mobile) await page.touchscreen.tap(nextToImage, y);
+        else await page.mouse.click(nextToImage, y);
+        await expect.poll(() => mock.terminalInputs.some((input) => input.data.includes("\x1b[<0;"))).toBe(true);
+        await expect(dialog).toHaveCount(0);
         send("\x1b[5;5H" + command("a=d,d=i,i=49408,q=2") + command("a=p,i=49408,c=8,r=4,C=1,q=2"));
         await expectPlacement(4, 4, 8, 4);
         send(command("a=d,d=I,i=49408,q=2") + command("a=p,i=49408,c=8,r=4,C=1,q=2"));
@@ -139,7 +192,21 @@ for (const mobile of [false, true]) {
           expect(Math.abs(red!.bottom - red!.top + 1 - 12)).toBeLessThanOrEqual(2);
           expect(red!.count).toBeGreaterThanOrEqual(22 * 10);
         }).toPass({ timeout: 10_000 });
+        const { red } = await readImagePixels(screen);
+        const box = (await screen.boundingBox())!;
+        const x = box.x + red!.left + 10;
+        const y = box.y + red!.top + 5;
+        if (mobile) await page.touchscreen.tap(x, y);
+        else await page.mouse.click(x, y);
+        const dialog = page.getByRole("dialog", { name: "Terminal image" });
+        await expect(dialog).toBeVisible();
+        await expect(dialog.locator("canvas")).toHaveAttribute("width", "24");
         mock.sendTerminalData(sessionId, "\x1bc");
+        await expect
+          .poll(async () => (await readImagePixels(dialog.locator("canvas"))).red?.count)
+          .toBeGreaterThan(24 * 12);
+        await dialog.getByRole("button", { name: "Close image" }).click();
+        await expect(dialog).toHaveCount(0);
         await expect.poll(async () => (await readImagePixels(screen)).red).toBeNull();
         assertNoErrors(page);
       } finally {
