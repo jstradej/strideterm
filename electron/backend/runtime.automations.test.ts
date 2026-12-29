@@ -291,8 +291,8 @@ describe("automation runtime wiring", () => {
 });
 
 describe("automation scheduled agent", () => {
-  test("disables a one-time schedule when its slot overlaps a manual run", async () => {
-    const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-auto-once-overlap-"));
+  async function createAgentProject() {
+    const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-auto-agent-"));
     tempPaths.push(cwd);
     const fixture = await createFixture({
       initialState: {
@@ -309,6 +309,55 @@ describe("automation scheduled agent", () => {
       },
     });
     fixtures.push(fixture);
+    return fixture;
+  }
+
+  test("a previous agent's SessionEnd cannot fail the run taking over its panel", async () => {
+    const { runtime, sessionManager, store } = await createAgentProject();
+    const { workspaceId } = await runtime.createAutomation({
+      parentWorkspaceId: "root",
+      name: "Job",
+      definition: {
+        enabled: true,
+        trigger: { type: "schedule", kind: "interval", everyMinutes: 180, anchor: new Date().toISOString() },
+        executor: { type: "agent", agent: { providerId: "claude", model: "opus", skipPermissions: false } },
+        prompt: "work",
+        location: "automation",
+        policy: { maxRunMinutes: 60, catchUp: "skip", maxRunsPerHour: 6, subjectCooldownMinutes: 10 },
+      },
+    });
+    if (!workspaceId) throw new Error("Expected an automation workspace");
+    const latest = async () => (await runtime.listAutomationRuns({ workspaceId })).runs[0];
+    await runtime.runAutomationNow({ workspaceId, idempotencyKey: "initial-run" });
+    await vi.waitFor(async () => expect(await latest()).toMatchObject({ state: "running" }));
+    const sessionId = (await latest())!.sessionId!;
+    runtime.notifyAgentHook(sessionId, "", "SessionEnd", { session_id: "initial" });
+    await vi.waitFor(async () =>
+      expect(await latest()).toMatchObject({ state: "failed", reason: "agent-session-ended" }),
+    );
+
+    // Open the agent after a real failure, then retry without acknowledging the alert.
+    await sessionManager.ensureSession(store.getState(), sessionId);
+    runtime.notifyAgentHook(sessionId, "", "SessionStart", { session_id: "preview" });
+
+    const restart = sessionManager.restartSession.bind(sessionManager);
+    vi.spyOn(sessionManager, "restartSession").mockImplementationOnce(async (getState, id) => {
+      // The old CLI sends its last hook before the PTY exits. Both processes use the same panel id.
+      runtime.notifyAgentHook(id, "", "SessionEnd", { session_id: "preview" });
+      const replacement = await restart(getState, id);
+      sessionManager.emit("terminal:spawned", { sessionId: id });
+      runtime.notifyAgentHook(id, "", "SessionStart", { session_id: "replacement" });
+      runtime.notifyAgentHook(id, "agent_needs_input", "Notification", { session_id: "replacement" });
+      return replacement;
+    });
+    const { runId } = await runtime.runAutomationNow({ workspaceId, idempotencyKey: "replace-preview" });
+    await vi.waitFor(async () => expect(await latest()).toMatchObject({ runId, state: "awaiting-user" }));
+    runtime.notifyAgentHook(sessionId, "", "Stop", { session_id: "replacement" });
+    await vi.waitFor(async () => expect(await latest()).toMatchObject({ runId, state: "succeeded" }));
+  });
+
+  test("disables a one-time schedule when its slot overlaps a manual run", async () => {
+    const fixture = await createAgentProject();
     const slot = new Date(Date.now() + 1000).toISOString();
     const { workspaceId } = await fixture.runtime.createAutomation({
       parentWorkspaceId: "root",

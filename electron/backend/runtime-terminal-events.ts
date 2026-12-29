@@ -471,6 +471,8 @@ export function createRuntimeTerminalEvents(ctx: RuntimeTerminalEventsCtx) {
     // dispatch async after the spawn).
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     sessions.on("terminal:spawned", (payload: any) => {
+      // The new agent can send hooks before restartSession resolves.
+      shared.automationRestartingSessions.delete(payload.sessionId);
       shared.liveConversations.delete(payload.sessionId);
       usageTurns.delete(payload.sessionId);
       agentLivePrompts.reset(payload.sessionId);

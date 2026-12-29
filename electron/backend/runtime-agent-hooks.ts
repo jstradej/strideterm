@@ -176,6 +176,13 @@ export function createRuntimeAgentHooks(ctx: RuntimeAgentHooksCtx) {
       return;
     }
 
+    // The run already owns the panel while restartSession waits for the old CLI to exit.
+    // Its final hooks (including SessionEnd) belong to that CLI until terminal:spawned.
+    if (shared.automationRestartingSessions.has(sessionId)) {
+      log.debug("hook ignored: replacing automation agent", { sessionId, hook });
+      return;
+    }
+
     const descriptor = parseSessionId(sessionId);
     if (!descriptor) {
       log.debug("hook ignored: unparseable sessionId", { sessionId });
