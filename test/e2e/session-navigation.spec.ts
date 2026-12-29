@@ -91,6 +91,12 @@ test("Previous skips the workspace's restored tab when jumping directly to an al
     fixture: "workspace-grid",
     patchState(payload) {
       payload.appState.workspaceGrid = null;
+      // Both HTTP bootstrap and the WebSocket restore should start on the same tab.
+      const origin = payload.appState.workspaces.find((ws: { id: string }) => ws.id === "ws-pr");
+      for (const ws of [origin, payload.workspace.workspace]) {
+        ws.activePanelId = "panel-shell";
+        ws.activeViewId = "ws-pr:panel-shell";
+      }
       const feature = payload.appState.workspaces.find((ws: { id: string }) => ws.id === "ws-feature");
       feature.activePanelId = "panel-shell";
       feature.activeViewId = "ws-feature:panel-shell";
@@ -135,4 +141,108 @@ test("Previous skips the workspace's restored tab when jumping directly to an al
     await page.close();
     await mock.close();
   }
+});
+
+test("Preview preserves the search and only opening a tab changes Recently viewed", async ({ page }) => {
+  const mock = await startMockServer({
+    fixture: "workspace-grid",
+    patchState(payload) {
+      payload.appState.workspaceGrid = null;
+      payload.attention.sessions = {
+        "ws-feature:panel-claude": { workspaceId: "ws-feature", agentLike: true, activity: "running" },
+      };
+    },
+  });
+  const search = page.getByRole("combobox", { name: "Search workspaces and tabs" });
+  const preview = page.getByRole("dialog", { name: "Terminal preview" });
+  const recent = page.getByRole("button", { name: "Recently viewed" });
+  const origin = page.locator('.terminal-host[data-session-id^="ws-pr:"]');
+  const target = page.locator('.terminal-host[data-session-id="ws-feature:panel-claude"]');
+  const open = async () => {
+    await page.keyboard.press("Control");
+    await page.keyboard.press("Control");
+    await expect(search).toBeFocused();
+  };
+  let reads = 0;
+  try {
+    await page.route("**/api/terminal/replay", async (route) => {
+      expect(route.request().postDataJSON().sessionId).toBe("ws-feature:panel-claude");
+      await route.fulfill({ json: { data: "build\r\n\x1b[32mready " + ++reads + "\x1b[0m\x1b[6n" } });
+    });
+    await openApp(page, mock);
+    await expect(origin).toBeVisible();
+    mock.terminalInputs.length = 0;
+    await open();
+    await search.fill("strideterm claude");
+    await expect(page.getByRole("option", { selected: true })).toContainText("Claude Code");
+    await search.press("ArrowLeft");
+    await search.press("ArrowRight");
+    await expect(search).toBeFocused();
+    await search.press("ArrowRight");
+    await expect(preview.locator("pre")).toHaveText("build\nready 1");
+    await page.keyboard.press("Tab");
+    await expect(preview.getByRole("button", { name: "Back to sessions" })).toBeFocused();
+    await preview.getByRole("button", { name: "Refresh preview" }).click();
+    await expect(preview.locator("pre")).toHaveText("build\nready 2");
+    await page.keyboard.press("ArrowLeft");
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue("strideterm claude");
+    await search.press("ArrowRight");
+    await expect(preview).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(search).toBeFocused();
+    await expect(origin).toBeVisible();
+    await expect(target).toHaveCount(0);
+    expect(mock.terminalInputs).toEqual([]);
+    await search.fill("");
+    await recent.click();
+    await expect(page.getByRole("option")).toHaveCount(1);
+    await expect(page.getByRole("option")).toContainText("PR test");
+    await page.getByRole("button", { name: "Running 1" }).click();
+    await search.press("ArrowRight");
+    await expect(preview.locator("pre")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(target).toBeVisible();
+    await expect(preview).toBeHidden();
+    await open();
+    await recent.click();
+    const rows = page.getByRole("option");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.first()).toContainText("strideterm");
+    await expect(rows.last()).toContainText("PR test");
+    await search.fill("PR test");
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText("PR test");
+    assertNoErrors(page);
+  } finally {
+    await page.close();
+    await mock.close();
+  }
+});
+
+test.describe("Touch navigation", () => {
+  test.use({ viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true });
+  test("the eye previews the active terminal without typing or switching tabs", async ({ page }) => {
+    const id = "ws-frontend:panel-shell";
+    const mock = await startMockServer({ fixture: "multi-workspace" });
+    try {
+      await openApp(page, mock);
+      await expect(page.locator(`.terminal-host[data-session-id="${id}"] .xterm-screen`)).toBeVisible();
+      mock.sendTerminalData(id, "\r\nlocal preview\r\n");
+      await page.keyboard.press("Control");
+      await page.keyboard.press("Control");
+      const recent = page.getByRole("button", { name: "Recently viewed" });
+      await recent.tap();
+      await page.getByRole("button", { name: /^Preview / }).tap();
+      const preview = page.getByRole("dialog", { name: "Terminal preview" });
+      await expect(preview.locator("pre")).toContainText("local preview");
+      await preview.getByRole("button", { name: "Back to sessions" }).tap();
+      await expect(recent).toHaveAttribute("aria-pressed", "true");
+      await expect(page.getByRole("combobox", { name: "Search workspaces and tabs" })).toBeFocused();
+      assertNoErrors(page);
+    } finally {
+      await page.close();
+      await mock.close();
+    }
+  });
 });

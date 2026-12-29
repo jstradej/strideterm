@@ -190,3 +190,24 @@ export function buildTerminalTextSnapshot(
     alternateBuffer,
   };
 }
+
+/** The end of the active buffer even when the viewer has scrolled up. */
+export function terminalTail(buffer: IBuffer, lineCount: number): string {
+  const lines: string[] = [];
+  const start = Math.max(0, buffer.length - lineCount);
+  for (let index = start; index < buffer.length; index += 1) {
+    const line = buffer.getLine(index);
+    if (!line) {
+      continue;
+    }
+
+    const text = line.translateToString(true);
+    if (line.isWrapped && lines.length) {
+      lines[lines.length - 1] += text;
+    } else {
+      lines.push(text);
+    }
+  }
+
+  return lines.join("\n").trimEnd();
+}

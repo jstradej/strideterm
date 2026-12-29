@@ -12,7 +12,7 @@ import type { StatePayload } from "../../electron/shared/types/state.js";
 import { detectPaths, parseLineFragment } from "./path-detector.js";
 import { userFacingMessage } from "../lib/error-message.js";
 import { trackLastCommandOutput } from "./last-command-output.js";
-import { buildTerminalTextSnapshot } from "./terminal-text-snapshot.js";
+import { buildTerminalTextSnapshot, terminalTail } from "./terminal-text-snapshot.js";
 import { terminalVtExtensions } from "./terminal-options.js";
 import { terminalMinimumContrastRatio } from "./terminal-light-theme.js";
 import type { OpenFilePosition } from "./open-in-files-tab.js";
@@ -1425,23 +1425,7 @@ export function createTerminalController({
       return "";
     }
 
-    const lines: string[] = [];
-    const start = Math.max(0, buffer.length - lineCount);
-    for (let index = start; index < buffer.length; index += 1) {
-      const line = buffer.getLine(index);
-      if (!line) {
-        continue;
-      }
-
-      const text = line.translateToString(true);
-      if (line.isWrapped && lines.length) {
-        lines[lines.length - 1] += text;
-      } else {
-        lines.push(text);
-      }
-    }
-
-    return lines.join("\n").trimEnd();
+    return terminalTail(buffer, lineCount);
   }
 
   function clearTerminalViewport(sessionId: string): void {

@@ -235,6 +235,9 @@ describe("SessionNavigator", () => {
     await wrapper.get("input").setValue("nothing like this");
     expect(wrapper.text()).toContain("No matching session needs your action");
     await wrapper.get("input").trigger("keydown", { key: "Tab" });
+    expect(filter()).toBe("Recently viewed");
+    expect(wrapper.text()).toContain("No matching recently viewed tabs");
+    await wrapper.get("input").trigger("keydown", { key: "Tab" });
     expect(filter()).toBe("All");
     wrapper.unmount();
   });

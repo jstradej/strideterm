@@ -1,10 +1,10 @@
 import { computed, ref, watch } from "vue";
 import { useAppStore } from "../../stores/app.js";
 
-/** Recent tab keys in this window, excluding the current tab. Never persist titles or resume a conversation. */
-export function useRecentTabs(navigatorOpen: () => boolean) {
+/** Recent tab keys and visit times in this window. Never persist titles or resume a conversation. */
+export function useRecentTabs(openingTab: () => boolean) {
   const store = useAppStore();
-  const recent = ref<string[]>([]);
+  const recent = ref<{ key: string; viewedAt: string }[]>([]);
   const active = computed(() => {
     const ws = store.myActiveWorkspaceId;
     const view = store.activeViewId;
@@ -26,15 +26,20 @@ export function useRecentTabs(navigatorOpen: () => boolean) {
     onError(settle);
   });
 
+  // A visit can settle just after the user reopens Sessions. Suppress intermediate
+  // selections during navigation only, so the newly opened tab still makes the list.
   watch(
-    [() => store.myActiveProfileId, () => (navigatorOpen() || switching.value ? "" : active.value)],
+    [() => store.myActiveProfileId, () => (openingTab() || switching.value ? "" : active.value)],
     ([profile, key], [lastProfile]) => {
       if (profile !== lastProfile) recent.value = [];
-      if (key && key !== recent.value[0]) {
-        recent.value = [key, ...recent.value.filter((other) => other !== key)].slice(0, 10);
+      if (key && key !== recent.value[0]?.key) {
+        recent.value = [
+          { key, viewedAt: new Date().toISOString() },
+          ...recent.value.filter((other) => other.key !== key),
+        ].slice(0, 10);
       }
     },
     { immediate: true },
   );
-  return computed(() => recent.value.filter((key) => key !== active.value));
+  return { recent, active };
 }

@@ -1,6 +1,21 @@
 <template>
-  <div v-if="open" v-show="!confirming" class="navigator-backdrop project-search" @mousedown.self.prevent="close">
+  <div
+    v-if="open"
+    v-show="!confirming"
+    class="navigator-backdrop project-search"
+    @mousedown.self.prevent="preview ? backToList() : close()"
+  >
+    <SessionPreview
+      v-if="preview?.sessionId"
+      :key="preview.key"
+      :session-id="preview.sessionId"
+      :title="preview.title"
+      :detail="preview.detail"
+      @back="backToList"
+      @open="choose(preview)"
+    />
     <section
+      v-show="!preview"
       class="navigator"
       role="dialog"
       aria-modal="true"
@@ -37,7 +52,11 @@
           @mousedown.prevent
           @click="selectedFilter = option.value"
         >
-          {{ option.value === "all" ? option.label : `${option.label} ${counts[option.value]}` }}
+          {{
+            option.value === "all" || option.value === "recent"
+              ? option.label
+              : `${option.label} ${counts[option.value]}`
+          }}
         </button>
         <button
           v-if="previous"
@@ -45,12 +64,13 @@
           type="button"
           tabindex="-1"
           :title="`Previous tab · ${previous.destination} (←)`"
+          :aria-label="`Previous tab · ${previous.destination}`"
           aria-keyshortcuts="ArrowLeft"
           @mousedown.prevent
           @click="choose(previous)"
         >
           <ArrowLeft :size="14" aria-hidden="true" />
-          Previous
+          <strong>Previous</strong>
           <span>· {{ previous.destination }}</span>
         </button>
       </div>
@@ -63,37 +83,56 @@
       >
         <template v-for="(row, index) in allRows" :key="row.key">
           <strong v-if="index === rows.length" class="navigator__section">Recent agent conversations</strong>
-          <button
-            :id="'session-option-' + index"
-            tabindex="-1"
-            type="button"
-            role="option"
-            :data-kind="row.kind"
-            :aria-selected="index === selected"
-            :class="{ 'navigator__row--selected': index === selected, 'navigator__row--no-status': !row.status }"
-            @mousedown.prevent
-            @mousemove="selected = index"
-            @click="choose(row)"
-          >
-            <component :is="row.icon" class="navigator__icon" :size="16" aria-hidden="true" />
-            <span class="navigator__heading" :class="{ 'navigator__heading--workspace': row.isWorkspace }">
-              <span v-if="row.kind" class="navigator__kind">{{ row.kind }}</span>
-              <span class="navigator__title" :title="row.fullTitle || row.title">{{ row.title }}</span>
-            </span>
-            <small class="navigator__detail" :title="row.detail">{{ row.detail }}</small>
-            <span
-              v-if="row.status"
-              class="navigator__status"
-              :data-tone="row.tone"
-              :data-status="row.status"
-              :title="row.status"
+          <div class="navigator__item">
+            <button
+              :id="'session-option-' + index"
+              tabindex="-1"
+              type="button"
+              role="option"
+              :data-kind="row.kind"
+              :aria-selected="index === selected"
+              :class="{ 'navigator__row--selected': index === selected, 'navigator__row--no-status': !row.status }"
+              @mousedown.prevent
+              @mousemove="selected = index"
+              @click="choose(row)"
             >
-              {{ row.status }}
-            </span>
-            <time v-if="row.activity" :datetime="row.activity.iso" :title="row.activity.exact">
-              {{ formatRelativeAge(row.activity.iso, now, "ago") }}
-            </time>
-          </button>
+              <component :is="row.icon" class="navigator__icon" :size="16" aria-hidden="true" />
+              <span class="navigator__heading" :class="{ 'navigator__heading--workspace': row.isWorkspace }">
+                <span v-if="row.kind" class="navigator__kind">{{ row.kind }}</span>
+                <span class="navigator__title" :title="row.fullTitle || row.title">{{ row.title }}</span>
+              </span>
+              <small class="navigator__detail" :title="row.detail">{{ row.detail }}</small>
+              <span
+                v-if="row.status"
+                class="navigator__status"
+                :data-tone="row.tone"
+                :data-status="row.status"
+                :title="row.status"
+              >
+                {{ row.status }}
+              </span>
+              <time
+                v-if="row.activity"
+                :datetime="row.activity.iso"
+                :title="filter === 'recent' ? 'Viewed ' + row.activity.exact : row.activity.exact"
+              >
+                {{ formatRelativeAge(row.activity.iso, now, "ago") }}
+              </time>
+            </button>
+            <button
+              v-if="row.sessionId"
+              class="navigator__eye"
+              type="button"
+              tabindex="-1"
+              :aria-label="`Preview ${row.title}`"
+              aria-keyshortcuts="ArrowRight"
+              title="Preview terminal (→)"
+              @mousedown.prevent
+              @click="showPreview(index)"
+            >
+              <Eye :size="16" aria-hidden="true" />
+            </button>
+          </div>
         </template>
         <p v-if="!allRows.length">
           {{ emptyText }}
@@ -103,6 +142,7 @@
         <span v-if="hasOtherSources" class="source-hint">Shift+Tab Next source</span>
         <span>Tab Filter</span>
         <span v-if="allRows.length">↑ ↓ Navigate</span>
+        <span v-if="allRows[selected]?.sessionId">→ Preview</span>
         <span v-if="allRows.length">↵ Open</span>
         <span>Esc Close</span>
       </footer>
@@ -116,6 +156,7 @@ import {
   ArrowLeft,
   Bot,
   Clock3,
+  Eye,
   Files,
   Folder,
   GitBranch,
@@ -129,6 +170,7 @@ import {
   X,
 } from "@lucide/vue";
 import SearchSources from "../common/SearchSources.vue";
+import SessionPreview from "./SessionPreview.vue";
 import { useRecentTabs } from "./useRecentTabs.js";
 import { quickOpenKey, searchSourcesKey } from "../../app/quick-open.js";
 import { isPeerWindow } from "../../window-backend.js";
@@ -142,7 +184,7 @@ import {
 import { useNotificationInbox } from "../../composables/useNotificationInbox.js";
 import type { PanelState, WorkspaceState } from "../../../electron/shared/types/state.js";
 import { formatRelativeAge } from "../../app/relative-age.js";
-import { getWorkspaceTabs, type WorkspaceTab } from "../../app/selectors.js";
+import { getWorkspaceTabs, tabSessionId, type WorkspaceTab } from "../../app/selectors.js";
 import { agentResumeCommand, type AgentConversation } from "../../../electron/shared/agent-conversations.js";
 
 const props = defineProps<{ open: boolean; preferRunning?: boolean }>();
@@ -159,7 +201,7 @@ function switchSource(source: string) {
   else openSearch?.(source);
 }
 const query = ref("");
-type Filter = "all" | "running" | "action";
+type Filter = "all" | "running" | "action" | "recent";
 const FILTERS: { value: Filter; label: string; title: string }[] = [
   { value: "all", label: "All", title: "Workspaces, tabs and recent agent conversations" },
   { value: "running", label: "Running", title: "Terminals where an agent or a command is working now" },
@@ -168,6 +210,7 @@ const FILTERS: { value: Filter; label: string; title: string }[] = [
     label: "Needs action",
     title: "Tabs that ask you something, stopped on an error, or finished and wait for your review",
   },
+  { value: "recent", label: "Recently viewed", title: "The last 10 tabs you viewed in this window, most recent first" },
 ];
 const initialFilter = ref<Filter>("all");
 const selectedFilter = ref<Filter>();
@@ -177,6 +220,7 @@ type Row = {
   key: string;
   workspaceId: string;
   viewId?: string;
+  sessionId?: string;
   resultId?: string;
   conversation?: AgentConversation;
   title: string;
@@ -235,9 +279,18 @@ const agentRows = computed<Row[]>(() => {
       };
     });
 });
-const rows = computed(() =>
-  filter.value === "all" ? found.value : found.value.filter((row) => row[filter.value as "running" | "action"]),
-);
+const { recent, active } = useRecentTabs(() => opening.value);
+const rows = computed(() => {
+  const mode = filter.value;
+  if (mode === "all") return found.value;
+  if (mode === "recent") {
+    return recent.value.flatMap(({ key, viewedAt }) => {
+      const row = found.value.find((candidate) => candidate.key === key);
+      return row ? [{ ...row, activity: activityTime(viewedAt) }] : [];
+    });
+  }
+  return found.value.filter((row) => row[mode]);
+});
 const allRows = computed(() => (filter.value === "all" ? [...rows.value, ...agentRows.value] : rows.value));
 const counts = computed(() => ({
   running: found.value.filter((row) => row.running).length,
@@ -249,6 +302,8 @@ function openingFilter(): Filter {
   return counts.value.action ? "action" : "all";
 }
 const emptyText = computed(() => {
+  if (filter.value === "recent")
+    return query.value.trim() ? "No matching recently viewed tabs" : "No recently viewed tabs";
   if (filter.value === "all")
     return agentLoading.value ? "Loading recent agent conversations…" : "No matching sessions";
   const what = filter.value === "running" ? "is running" : "needs your action";
@@ -429,6 +484,7 @@ const found = computed<Row[]>(() => {
         workspaceId: ws.id,
         destination: automationTab ? title : `${title} / ${tab.title}`,
         viewId: tab.id,
+        sessionId: tab.type === "terminal" ? tabSessionId(tab) : undefined,
         icon,
         kind,
         title: managed ? title : tab.title,
@@ -446,21 +502,42 @@ const found = computed<Row[]>(() => {
   return [...byName, ...byFolder];
 });
 
-const recentTabs = useRecentTabs(() => props.open);
 const previous = computed(() => {
   if (!props.open || query.value) return null;
   // Look up a live tab before applying Running/Needs action. Skip closed and hidden tabs.
-  for (const key of recentTabs.value) {
+  for (const { key } of recent.value) {
+    if (key === active.value) continue;
     const row = found.value.find((candidate) => candidate.key === key);
     if (row) return row;
   }
   return null;
 });
 
+const previewKey = ref("");
+const preview = computed(() =>
+  previewKey.value ? found.value.find((row) => row.key === previewKey.value) : undefined,
+);
+function showPreview(index: number) {
+  const row = allRows.value[index];
+  if (!row?.sessionId || opening.value) return;
+  selected.value = index;
+  previewKey.value = row.key;
+}
+async function backToList() {
+  previewKey.value = "";
+  await nextTick();
+  input.value?.focus({ preventScroll: true });
+  resultsEl.value?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
+}
+watch(preview, (row) => {
+  if (!row && previewKey.value) void backToList();
+});
+
 watch(
   () => [props.open, store.myActiveProfileId] as const,
   async ([open], _, onCleanup) => {
     generation++;
+    previewKey.value = "";
     if (open) {
       now.value = Date.now();
       const timer = setInterval(() => (now.value = Date.now()), 30_000);
@@ -583,6 +660,18 @@ async function onKeydown(event: KeyboardEvent) {
     return;
   }
   if (!allRows.value.length) return;
+  if (
+    event.key === "ArrowRight" &&
+    allRows.value[selected.value]?.sessionId &&
+    event.target === input.value &&
+    input.value?.selectionStart === query.value.length &&
+    !event.repeat
+  ) {
+    event.preventDefault();
+    event.stopPropagation();
+    showPreview(selected.value);
+    return;
+  }
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault();
     event.stopPropagation();
@@ -665,6 +754,7 @@ async function onKeydown(event: KeyboardEvent) {
   padding: 6px 10px 2px;
 }
 .navigator__filters button {
+  white-space: nowrap;
   padding: 4px 9px;
   border: 0;
   border-radius: 6px;
@@ -692,6 +782,9 @@ async function onKeydown(event: KeyboardEvent) {
   margin-left: auto;
   color: var(--text);
 }
+.navigator__previous strong {
+  font-weight: inherit;
+}
 .navigator__previous svg {
   flex: none;
 }
@@ -708,7 +801,29 @@ async function onKeydown(event: KeyboardEvent) {
   padding: 5px 6px 0;
   --secondary: color-mix(in srgb, var(--muted) 75%, var(--text));
 }
-.navigator__results button {
+.navigator__item {
+  display: flex;
+  align-items: stretch;
+  border-radius: 6px;
+}
+.navigator__eye {
+  display: grid;
+  place-items: center;
+  flex: 0 0 40px;
+  min-height: 40px;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+  background: transparent;
+  color: var(--secondary);
+}
+.navigator__eye:hover {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: var(--text);
+}
+.navigator__results [role="option"] {
+  flex: 1;
+  min-width: 0;
   display: grid;
   grid-template-columns: 14px minmax(0, 1fr) 116px 70px;
   grid-template-areas:
@@ -735,10 +850,10 @@ async function onKeydown(event: KeyboardEvent) {
       "icon detail detail time";
   }
 }
-.navigator__results button:nth-of-type(even) {
+.navigator__item:nth-of-type(even) {
   background: color-mix(in srgb, var(--text) 4%, transparent);
 }
-.navigator__results button.navigator__row--selected {
+.navigator__item:has(.navigator__row--selected) {
   background: color-mix(in srgb, var(--accent) 18%, transparent);
   box-shadow: inset 3px 0 var(--accent);
 }
@@ -841,15 +956,16 @@ async function onKeydown(event: KeyboardEvent) {
 }
 .navigator footer {
   flex-wrap: wrap;
-  gap: 18px;
+  gap: 12px;
   min-height: 32px;
   margin-top: 6px;
   border-top: 1px solid var(--border);
   color: var(--muted);
   font-size: 12px;
 }
-@media (max-width: 540px) {
-  .navigator__previous span {
+@media (max-width: 590px) {
+  .navigator__previous span,
+  .navigator__previous strong {
     display: none;
   }
   .source-hint {
@@ -865,9 +981,13 @@ async function onKeydown(event: KeyboardEvent) {
   }
 }
 @media (max-width: 480px) {
-  .navigator__filters button {
+  .navigator__filters {
+    flex-wrap: wrap;
     padding-inline: 5px;
-    white-space: nowrap;
+  }
+  .navigator__filters button {
+    font-size: 11px;
+    padding-inline: 5px;
   }
   .navigator__heading {
     gap: 4px;
@@ -876,8 +996,8 @@ async function onKeydown(event: KeyboardEvent) {
     padding-inline: 3px;
     font-size: 10px;
   }
-  .navigator__results button {
-    grid-template-columns: 14px minmax(0, 1fr) 92px;
+  .navigator__results [role="option"] {
+    grid-template-columns: 14px minmax(0, 1fr) 72px;
     grid-template-areas:
       "icon title status"
       "icon detail time";
