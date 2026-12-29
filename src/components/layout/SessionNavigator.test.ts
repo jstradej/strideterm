@@ -80,15 +80,22 @@ describe("SessionNavigator", () => {
     wrapper.unmount();
   });
 
-  function seedWorkspace(store: ReturnType<typeof useAppStore>) {
+  function seedWorkspace(store: ReturnType<typeof useAppStore>, activity: Record<string, object> = {}) {
+    const panels = Object.keys(activity).map((id) => ({ id, title: id, command: "claude" }));
+    const sessions = Object.fromEntries(
+      Object.entries(activity).map(([id, signal]) => [
+        `here:${id}`,
+        { workspaceId: "here", agentLike: true, ...signal },
+      ]),
+    );
     store.payload = {
       appState: {
         profiles: [{ id: "profile-a", name: "A" }],
         windowSlots: [{ id: "window-1", profileId: "profile-a", activeWorkspaceId: "here" }],
-        workspaces: [{ id: "here", name: "Here", profileId: "profile-a", kind: "terminal", cwd: "/repo", panels: [] }],
+        workspaces: [{ id: "here", name: "Here", profileId: "profile-a", kind: "terminal", cwd: "/repo", panels }],
       },
       workspace: null,
-      attention: { sessions: {}, alerts: [] },
+      attention: { sessions, alerts: [] },
       git: { workspaces: {} },
     } as unknown as NonNullable<typeof store.payload>;
   }
@@ -103,32 +110,13 @@ describe("SessionNavigator", () => {
 
   it("filters to running terminals and to tabs that need the user", async () => {
     const store = useAppStore();
-    seedWorkspace(store);
-    const payload = store.payload!;
-    const panel = (id: string) => ({ id, title: id, command: "claude" });
-    const signal = (extra: object) => ({ workspaceId: "here", agentLike: true, ...extra });
-    store.payload = {
-      ...payload,
-      appState: {
-        ...payload.appState,
-        workspaces: [
-          {
-            ...payload.appState.workspaces[0],
-            panels: ["Busy", "Asking", "Finished", "Restarted", "Quiet"].map(panel),
-          },
-        ],
-      },
-      attention: {
-        alerts: [],
-        sessions: {
-          "here:Busy": signal({ activity: "running" }),
-          "here:Asking": signal({ activity: "running", alertKind: "question" }),
-          "here:Finished": signal({ activity: "idle" }),
-          "here:Restarted": signal({ activity: "running" }),
-          "here:Quiet": signal({ activity: "idle" }),
-        },
-      },
-    } as unknown as NonNullable<typeof store.payload>;
+    seedWorkspace(store, {
+      Busy: { activity: "running" },
+      Asking: { activity: "running", alertKind: "question" },
+      Finished: { activity: "idle" },
+      Restarted: { activity: "running" },
+      Quiet: { activity: "idle" },
+    });
     const finished = (id: string) => ({
       id,
       workspaceId: "here",
@@ -158,6 +146,37 @@ describe("SessionNavigator", () => {
     await wrapper.get("input").setValue("nothing like this");
     expect(wrapper.text()).toContain("No matching session needs your action");
     await wrapper.get("input").trigger("keydown", { key: "Tab" });
+    expect(filter()).toBe("All");
+    wrapper.unmount();
+  });
+
+  it("picks the first nonempty shortcut filter on each open and widens only automatic filters when typing", async () => {
+    const store = useAppStore();
+    const waiting = { Asking: { programStatus: "question" }, Quiet: { activity: "idle" } };
+    seedWorkspace(store, { ...waiting, Busy: { activity: "running" } });
+    const wrapper = mount(SessionNavigator as DefineComponent<{ open: boolean; preferRunning: boolean }>, {
+      props: { open: true, preferRunning: true },
+    });
+    const filter = () => wrapper.get('.navigator__filters [aria-pressed="true"]').text();
+    expect(filter()).toBe("Running 1");
+    expect(wrapper.get('[role="option"]').text()).toContain("Busy");
+    await wrapper.get("input").setValue("Quiet");
+    expect(filter()).toBe("All");
+    expect(wrapper.get('[role="option"]').text()).toContain("Quiet");
+    await wrapper.get("input").setValue("");
+    expect(filter()).toBe("Running 1");
+    await wrapper.get("input").trigger("keydown", { key: "Tab" });
+    await wrapper.get("input").setValue("Quiet");
+    expect(filter()).toBe("Needs action 0");
+    await wrapper.setProps({ open: false });
+    seedWorkspace(store, waiting);
+    await wrapper.setProps({ open: true });
+    expect(filter()).toBe("Needs action 1");
+    await wrapper.get("input").setValue("Quiet");
+    expect(filter()).toBe("All");
+    await wrapper.setProps({ open: false });
+    seedWorkspace(store, { Quiet: { activity: "idle" } });
+    await wrapper.setProps({ open: true });
     expect(filter()).toBe("All");
     wrapper.unmount();
   });
@@ -305,8 +324,8 @@ describe("SessionNavigator", () => {
         provide: {
           [quickOpenKey as symbol]: openSearch,
           [searchSourcesKey as symbol]: ref([
-            { value: "files", label: "Files" },
             { value: "sessions", label: "Sessions" },
+            { value: "files", label: "Files" },
             { value: "jira", label: "Jira" },
           ]),
         },
@@ -318,8 +337,8 @@ describe("SessionNavigator", () => {
 
   it("shows the central search sources with Sessions selected", () => {
     const { wrapper, strip } = mountWithSources();
-    expect(strip().map((button) => button.text())).toEqual(["Files", "Sessions", "Jira"]);
-    expect(strip()[1].attributes("aria-pressed")).toBe("true");
+    expect(strip().map((button) => button.text())).toEqual(["Sessions", "Files", "Jira"]);
+    expect(strip()[0].attributes("aria-pressed")).toBe("true");
     expect(wrapper.text()).toContain("Shift+Tab Next source");
     wrapper.unmount();
   });
@@ -330,7 +349,7 @@ describe("SessionNavigator", () => {
     await input.setValue("no such session");
     (input.element as HTMLInputElement).blur();
     await input.trigger("keydown", { key: "Tab", shiftKey: true });
-    expect(openSearch).toHaveBeenCalledExactlyOnceWith("jira");
+    expect(openSearch).toHaveBeenCalledExactlyOnceWith("files");
     expect(document.activeElement).not.toBe(input.element);
     expect(wrapper.emitted("close")).toBeUndefined();
     await input.trigger("keydown", { key: "Tab" });
@@ -340,9 +359,9 @@ describe("SessionNavigator", () => {
 
   it("requests the clicked source and keeps its own", async () => {
     const { wrapper, openSearch, strip } = mountWithSources();
-    await strip()[1].trigger("click");
-    expect(openSearch).not.toHaveBeenCalled();
     await strip()[0].trigger("click");
+    expect(openSearch).not.toHaveBeenCalled();
+    await strip()[1].trigger("click");
     expect(openSearch).toHaveBeenCalledExactlyOnceWith("files");
     wrapper.unmount();
   });

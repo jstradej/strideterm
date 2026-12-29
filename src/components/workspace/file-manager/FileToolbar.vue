@@ -63,7 +63,7 @@
       v-if="quickOpen"
       type="button"
       class="file-toolbar__btn"
-      :title="isMobileViewport ? 'Find file in project' : 'Find file in project (press Ctrl twice)'"
+      :title="isMobileViewport ? 'Find file in project' : 'Find file in project (press Ctrl twice, then Shift+Tab)'"
       aria-label="Find file in project"
       @click="quickOpen()"
     >

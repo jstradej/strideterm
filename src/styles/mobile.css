@@ -11,6 +11,13 @@
   --search-space: min(82dvh, var(--search-height) - var(--search-top) - 4px);
 }
 
+/* Keep the search field still while the keyboard changes the space for results. */
+@media (max-width: 768px), (max-height: 500px), (pointer: coarse) {
+  .project-search {
+    --search-top: max(8px, env(safe-area-inset-top, 0px));
+  }
+}
+
 /* ── Mobile: hamburger sidebar + fullscreen terminal ── */
 
 .mobile-hamburger {

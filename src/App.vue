@@ -367,7 +367,11 @@
         @usage-status-bar-visibility="setUsageStatusBarVisible"
       />
     </div>
-    <SessionNavigator :open="sessionNavigatorOpen" @close="closeSessionNavigator" />
+    <SessionNavigator
+      :open="sessionNavigator !== null"
+      :prefer-running="sessionNavigator === 'shortcut'"
+      @close="closeSessionNavigator"
+    />
     <SettingsPage v-if="settingsLayer" :key="settingsLayer.id" v-bind="settingsLayer.props" />
   </div>
 
@@ -539,14 +543,14 @@ const recentFiles = ref<string[]>([]);
 function rememberFile(path: string) {
   recentFiles.value = [path, ...recentFiles.value.filter((p) => p !== path)].slice(0, 20);
 }
-const sessionNavigatorOpen = ref(false);
+const sessionNavigator = ref<"shortcut" | "all" | null>(null);
 const projectFolderWorkspace = computed(() => {
   const ws = store.activeWorkspace;
   return ws?.cwd && ws.kind !== "docker" ? ws : null;
 });
 const searchSources = computed(() => [
-  ...(projectFolderWorkspace.value ? [{ value: "files", label: "Files" }] : []),
   { value: "sessions", label: "Sessions" },
+  ...(projectFolderWorkspace.value ? [{ value: "files", label: "Files" }] : []),
   ...(issueSearch.value?.sources ?? []),
 ]);
 provide(searchSourcesKey, searchSources);
@@ -561,14 +565,14 @@ function closeQuickOpen() {
   restoreSearchFocus();
 }
 function closeSessionNavigator(opened = false) {
-  sessionNavigatorOpen.value = false;
+  sessionNavigator.value = null;
   if (!opened) return restoreSearchFocus();
   searchOpener = null;
   // Picking the workspace that is already active activates nothing.
   store.dashboardOpen = false;
   closeSidebar();
 }
-function openSearch(source?: string) {
+function openSearch(source?: string, sessionMode: "shortcut" | "all" = "all") {
   const ws = projectFolderWorkspace.value;
   const target = source ?? (ws ? "files" : "sessions");
   if (!searchSources.value.some((item) => item.value === target)) return;
@@ -577,12 +581,12 @@ function openSearch(source?: string) {
     searchOpener = active;
   if (target !== "files" && target !== "sessions") {
     quickOpenWorkspace.value = null;
-    sessionNavigatorOpen.value = false;
+    sessionNavigator.value = null;
     issueSearch.value?.open(target);
     return;
   }
   if (issueSearch.value && !issueSearch.value.leave()) return;
-  sessionNavigatorOpen.value = target === "sessions";
+  sessionNavigator.value = target === "sessions" ? sessionMode : null;
   if (target === "sessions" || !ws?.cwd) {
     quickOpenWorkspace.value = null;
     return;
@@ -1342,7 +1346,7 @@ useGlobalEvents();
 const inboxCount = useAttentionSync(api as Transport);
 usePeerWindowAttention(inboxCount);
 useKeyboardShortcuts(api as Transport, {
-  onQuickOpen: openSearch,
+  onQuickOpen: () => openSearch("sessions", "shortcut"),
   onNewWorkspace: () => store.openNewWorkspaceFlow(),
 });
 useSidebarResize(frameRef, sidebarRef);

@@ -35,7 +35,7 @@
           :title="option.title"
           :aria-pressed="filter === option.value"
           @mousedown.prevent
-          @click="filter = option.value"
+          @click="selectedFilter = option.value"
         >
           {{ option.value === "all" ? option.label : `${option.label} ${counts[option.value]}` }}
         </button>
@@ -111,7 +111,7 @@ import { formatRelativeAge } from "../../app/relative-age.js";
 import { getWorkspaceTabs } from "../../app/selectors.js";
 import { agentResumeCommand, type AgentConversation } from "../../../electron/shared/agent-conversations.js";
 
-const props = defineProps<{ open: boolean }>();
+const props = defineProps<{ open: boolean; preferRunning?: boolean }>();
 const emit = defineEmits<{ close: [opened?: boolean] }>();
 const store = useAppStore();
 const input = ref<HTMLInputElement | null>(null);
@@ -135,7 +135,9 @@ const FILTERS: { value: Filter; label: string; title: string }[] = [
     title: "Tabs that ask you something, stopped on an error, or finished and wait for your review",
   },
 ];
-const filter = ref<Filter>("all");
+const initialFilter = ref<Filter>("all");
+const selectedFilter = ref<Filter>();
+const filter = computed(() => selectedFilter.value ?? (query.value.trim() ? "all" : initialFilter.value));
 const selected = ref(0);
 type Row = {
   key: string;
@@ -202,6 +204,11 @@ const counts = computed(() => ({
   running: found.value.filter((row) => row.running).length,
   action: found.value.filter((row) => row.action).length,
 }));
+function openingFilter(): Filter {
+  if (!props.preferRunning) return "all";
+  if (counts.value.running) return "running";
+  return counts.value.action ? "action" : "all";
+}
 const emptyText = computed(() => {
   if (filter.value === "all")
     return agentLoading.value ? "Loading recent agent conversations…" : "No matching sessions";
@@ -363,7 +370,9 @@ watch(
       const timer = setInterval(() => (now.value = Date.now()), 30_000);
       onCleanup(() => clearInterval(timer));
       query.value = "";
-      filter.value = "all";
+      // Pick once so a status update cannot switch filters while the user is navigating.
+      initialFilter.value = openingFilter();
+      selectedFilter.value = undefined;
       selected.value = 0;
       void loadAgentConversations();
       await nextTick();
@@ -462,7 +471,7 @@ async function onKeydown(event: KeyboardEvent) {
   if (searchSources.value?.cycle(event)) return;
   if (event.key === "Tab" && !event.shiftKey && !event.isComposing) {
     const index = FILTERS.findIndex((option) => option.value === filter.value);
-    filter.value = FILTERS[(index + 1) % FILTERS.length].value;
+    selectedFilter.value = FILTERS[(index + 1) % FILTERS.length].value;
     return;
   }
   if (event.isComposing || !allRows.value.length) return;

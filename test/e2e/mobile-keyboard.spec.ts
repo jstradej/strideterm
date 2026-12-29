@@ -69,13 +69,21 @@ for (const { width, height, bottom } of [
       await open(page);
       // This workspace has no folder, so the header button opens Sessions directly.
       await page.getByRole("button", { name: /^Search files/ }).tap();
-      await expect(page.getByRole("combobox", { name: "Search workspaces and tabs" })).toBeFocused();
+      const input = page.getByRole("combobox", { name: "Search workspaces and tabs" });
+      await expect(input).toBeFocused();
+      const inputTop = () => input.evaluate((el) => el.getBoundingClientRect().top);
+      const top = await inputTop();
+      expect(await page.locator(".navigator").evaluate((el) => el.getBoundingClientRect().top)).toBe(8);
       await keyboard(page, bottom);
       const results = page.locator(".navigator__results");
       await expect
         .poll(() => results.evaluate((el) => el.getBoundingClientRect().bottom))
         .toBeLessThanOrEqual(height - bottom);
       await expect.poll(() => results.evaluate((el) => el.clientHeight)).toBeGreaterThan(35);
+      expect(await inputTop()).toBe(top);
+      await keyboard(page, 0);
+      await expect(page.locator("html")).not.toHaveClass(/mobile-keyboard-open/);
+      expect(await inputTop()).toBe(top);
       assertNoErrors(page);
     });
 

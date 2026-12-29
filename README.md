@@ -312,7 +312,9 @@ The four hook-based providers share a single notification script (`~/.strideterm
 
 ## Search files, sessions and issues
 
-Press **Ctrl twice** or use the search button in the project header. In a project, search starts in **Files**. Choose **Sessions** or a connected service to search issues in Jira, GitHub, GitLab or Gitea. Press **Shift+Tab** in the search box to cycle through the available sources. Switching away from Files stops the scan. The file query stays private to the project and is never copied into an issue search. Workspaces without a folder have no **Files** source and start in **Sessions**.
+Press **Ctrl twice** to open **Sessions**. You see **Running** first. If nothing is running, you see **Needs action** when something needs your attention, or **All** otherwise. Start typing to search all sessions. Clear the query to return to the initial filter. A filter you pick with **Tab** or a click stays active while you type.
+
+Press **Shift+Tab** to move from Sessions to **Files** and then through connected issue trackers (Jira, GitHub, GitLab or Gitea). The search button in the project header opens Files directly. Workspaces without a project folder skip Files and open Sessions. Switching away from Files stops the scan. The file query stays private to the project and is never copied into an issue search.
 
 **Sessions** searches the current profile by workspace, folder, branch, agent or tab title. Enter opens the selected session. Choose **Review task result** to [check completed work and integrate local worktree branches](docs/agent-task-runner.md#find-a-session-and-check-its-result).
 
