@@ -314,6 +314,10 @@ The four hook-based providers share a single notification script (`~/.strideterm
 
 Press **Ctrl twice** to open **Sessions**. You see **Running** first. If nothing is running, you see **Needs action** when something needs your attention, or **All** otherwise. Start typing to search all sessions. Clear the query to return to the initial filter. A filter you pick with **Tab** or a click stays active while you type.
 
+Use **↑** and **↓** to select a row, **Enter** to open it and **Esc** to cancel. Search by type or role, such as `automation`, `worker`, `judge`, `agent` or `ssh`. Automation runs show their automation name. The original tab title is still searchable.
+
+To switch back, press **Ctrl twice**, then **←** with the search field empty, or click **Previous**. Repeat to toggle between the two tabs, even across workspaces. This works when the previous tab is outside the current filter. Each window tracks its own recent tabs and clears them when you change profiles.
+
 Press **Shift+Tab** to move from Sessions to **Files** and then through connected issue trackers (Jira, GitHub, GitLab or Gitea). The search button in the project header opens Files directly. Workspaces without a project folder skip Files and open Sessions. Switching away from Files stops the scan. The file query stays private to the project and is never copied into an issue search.
 
 **Sessions** searches the current profile by workspace, folder, branch, agent or tab title. Enter opens the selected session. Choose **Review task result** to [check completed work and integrate local worktree branches](docs/agent-task-runner.md#find-a-session-and-check-its-result).

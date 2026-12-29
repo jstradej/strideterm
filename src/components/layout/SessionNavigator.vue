@@ -39,6 +39,20 @@
         >
           {{ option.value === "all" ? option.label : `${option.label} ${counts[option.value]}` }}
         </button>
+        <button
+          v-if="previous"
+          class="navigator__previous"
+          type="button"
+          tabindex="-1"
+          :title="`Previous tab · ${previous.destination} (←)`"
+          aria-keyshortcuts="ArrowLeft"
+          @mousedown.prevent
+          @click="choose(previous)"
+        >
+          <ArrowLeft :size="14" aria-hidden="true" />
+          Previous
+          <span>· {{ previous.destination }}</span>
+        </button>
       </div>
       <div
         id="session-navigator-results"
@@ -54,13 +68,18 @@
             tabindex="-1"
             type="button"
             role="option"
+            :data-kind="row.kind"
             :aria-selected="index === selected"
             :class="{ 'navigator__row--selected': index === selected, 'navigator__row--no-status': !row.status }"
-            @mouseenter="selected = index"
+            @mousedown.prevent
+            @mousemove="selected = index"
             @click="choose(row)"
           >
-            <Folder v-if="row.isWorkspace" class="navigator__folder" :size="16" aria-hidden="true" />
-            <span class="navigator__title" :title="row.title">{{ row.title }}</span>
+            <component :is="row.icon" class="navigator__icon" :size="16" aria-hidden="true" />
+            <span class="navigator__heading" :class="{ 'navigator__heading--workspace': row.isWorkspace }">
+              <span v-if="row.kind" class="navigator__kind">{{ row.kind }}</span>
+              <span class="navigator__title" :title="row.fullTitle || row.title">{{ row.title }}</span>
+            </span>
             <small class="navigator__detail" :title="row.detail">{{ row.detail }}</small>
             <span
               v-if="row.status"
@@ -92,9 +111,25 @@
 </template>
 
 <script setup lang="ts">
-import { computed, inject, nextTick, ref, watch } from "vue";
-import { Folder, Search, X } from "@lucide/vue";
+import { computed, inject, nextTick, ref, watch, type Component } from "vue";
+import {
+  ArrowLeft,
+  Bot,
+  Clock3,
+  Files,
+  Folder,
+  GitBranch,
+  GitPullRequest,
+  Globe,
+  History,
+  ListChecks,
+  Monitor,
+  Search,
+  SquareTerminal,
+  X,
+} from "@lucide/vue";
 import SearchSources from "../common/SearchSources.vue";
+import { useRecentTabs } from "./useRecentTabs.js";
 import { quickOpenKey, searchSourcesKey } from "../../app/quick-open.js";
 import { isPeerWindow } from "../../window-backend.js";
 import { useAppStore } from "../../stores/app.js";
@@ -105,14 +140,13 @@ import {
   useNotificationStore,
 } from "../../stores/notifications.js";
 import { useNotificationInbox } from "../../composables/useNotificationInbox.js";
-import type { WorkspaceState } from "../../../electron/shared/types/state.js";
-import { detectSandboxAgent } from "../../../electron/shared/sandbox-eligibility.js";
+import type { PanelState, WorkspaceState } from "../../../electron/shared/types/state.js";
 import { formatRelativeAge } from "../../app/relative-age.js";
-import { getWorkspaceTabs } from "../../app/selectors.js";
+import { getWorkspaceTabs, type WorkspaceTab } from "../../app/selectors.js";
 import { agentResumeCommand, type AgentConversation } from "../../../electron/shared/agent-conversations.js";
 
 const props = defineProps<{ open: boolean; preferRunning?: boolean }>();
-const emit = defineEmits<{ close: [opened?: boolean] }>();
+const emit = defineEmits<{ close: [opened?: "tab" | "alerts"] }>();
 const store = useAppStore();
 const input = ref<HTMLInputElement | null>(null);
 const openSearch = inject(quickOpenKey, null);
@@ -146,6 +180,10 @@ type Row = {
   resultId?: string;
   conversation?: AgentConversation;
   title: string;
+  fullTitle?: string;
+  destination?: string;
+  icon: Component;
+  kind?: string;
   detail: string;
   isWorkspace?: boolean;
   status?: string;
@@ -190,6 +228,7 @@ const agentRows = computed<Row[]>(() => {
         key: `agent:${item.provider}:${item.workspaceId}:${item.sessionId}`,
         workspaceId: item.workspaceId,
         conversation: item,
+        icon: History,
         title: `${item.liveViewId ? "Switch to open" : "Resume"} ${item.provider} · ${workspace?.name || item.cwd}`,
         detail: `${item.cwd} · ${item.sessionId}`,
         activity: activityTime(item.updatedAt),
@@ -246,6 +285,36 @@ function activityTime(iso?: string) {
 /** Program states that stop a terminal until the user does something. */
 const BLOCKED = ["permission", "question", "auth", "blocked", "error"];
 
+function tabKind(
+  ws: WorkspaceState,
+  tab: WorkspaceTab,
+  panel: PanelState | undefined,
+  automated: boolean,
+  agent: boolean,
+) {
+  if (tab.type === "automation-dashboard") return { icon: Clock3, kind: "Automation" };
+  if (tab.type === "task-dashboard") return { icon: ListChecks, kind: automated ? "Automation" : "Task" };
+  if (tab.type === "review") return { icon: GitPullRequest, kind: automated ? "Automation" : undefined };
+  if (tab.type === "git") return { icon: GitBranch };
+  if (tab.type === "files" || tab.type === "sftp") return { icon: Files };
+  if (tab.type === "browser") return { icon: Globe };
+  if (tab.type !== "terminal" && tab.type !== "headless-judge") return { icon: Monitor };
+  if (tab.borrowed) return { icon: ListChecks, kind: "Task · Primary" };
+  const task = ws.task;
+  if (task && panel && (panel.id === task.workerPanelId || panel.id === task.judgePanelId)) {
+    const worker = panel.id === task.workerPanelId;
+    const role = worker ? "Worker" : task.mode === "attached" ? "Companion" : "Judge";
+    return {
+      icon: automated ? Clock3 : ListChecks,
+      kind: `${automated ? "Automation" : "Task"} · ${role}`,
+      taskRole: worker ? task.workerProviderConfig : task.judgeProviderConfig,
+    };
+  }
+  if (automated) return { icon: Clock3, kind: "Automation" };
+  if (panel?.launch?.kind === "ssh") return { icon: SquareTerminal, kind: agent ? "SSH · Agent" : "SSH" };
+  return agent ? { icon: Bot, kind: "Agent" } : { icon: SquareTerminal, kind: "Terminal" };
+}
+
 const found = computed<Row[]>(() => {
   if (!props.open) return [];
   const words = query.value.trim().toLowerCase().split(/\s+/);
@@ -261,10 +330,14 @@ const found = computed<Row[]>(() => {
   );
   // The same threads as the count on a workspace card.
   const waiting = new Map(pendingSessions.value.map((session) => [session.viewId, session]));
-  for (const ws of store.filteredWorkspaces as WorkspaceState[]) {
+  const workspaces = new Map((store.filteredWorkspaces as WorkspaceState[]).map((ws) => [ws.id, ws]));
+  for (const ws of workspaces.values()) {
     if (ws.kind === "group") continue;
     const branch = store.getGitSummary(ws.id)?.branch || ws.task?.worktreeBranch || "";
     const title = ws.name || ws.cwd || "Workspace";
+    const parentId = ws.automation?.parentWorkspaceId || ws.task?.parentWorkspaceId;
+    const parent = parentId ? workspaces.get(parentId) : undefined;
+    const automated = ws.kind === "automation" || !!ws.review?.automationRun || parent?.kind === "automation";
     const results: Row[] = [];
     let named = false;
     // Many workspaces can share a folder, and a tab row does not show it: the folder only helps to narrow a match.
@@ -278,6 +351,7 @@ const found = computed<Row[]>(() => {
         key: "ws:" + ws.id,
         workspaceId: ws.id,
         title,
+        icon: Folder,
         isWorkspace: true,
         detail: [ws.cwd, branch].filter(Boolean).join(" · ") || "Workspace",
         activity: activityTime(ws.lastWorkedAt),
@@ -288,6 +362,7 @@ const found = computed<Row[]>(() => {
         key: "result:" + alert.id,
         workspaceId: ws.id,
         resultId: alert.id,
+        icon: ListChecks,
         title: "Review task result",
         detail: [title, branch, alert.tabName].filter(Boolean).join(" · "),
         activity: activityTime(alert.latestAt),
@@ -311,16 +386,14 @@ const found = computed<Row[]>(() => {
     for (const tab of tabs) {
       const panel = panels.find((item) => tab.id === ws.id + ":" + item.id);
       const signal = payload?.attention?.sessions?.[tab.id];
-      const task = ws.task;
-      const agent =
-        (panel && task && panel.id === task.workerPanelId
-          ? task.workerProviderConfig?.providerId
-          : panel && task && panel.id === task.judgePanelId
-            ? task.judgeProviderConfig?.providerId
-            : "") ||
-        detectSandboxAgent(panel?.launch?.command) ||
-        detectSandboxAgent(panel?.command) ||
-        "";
+      const agent = tab.agentProvider;
+      const { icon, kind, taskRole } = tabKind(
+        ws,
+        tab,
+        panel,
+        automated,
+        !!(agent || signal?.agentLike || signal?.tabTitle),
+      );
       // A borrowed tab shows a terminal that is listed under its own workspace.
       const terminal = !tab.borrowed && (tab.type === "terminal" || tab.type === "headless-judge");
       const running = terminal && tab.busy === true;
@@ -343,13 +416,24 @@ const found = computed<Row[]>(() => {
               : "waiting";
       const status = reason || signal?.programStatus || signal?.activity || tab.status || tab.type;
       const folder = panel?.cwd?.startsWith(ws.cwd || "") ? panel.cwd.slice((ws.cwd || "").length) : panel?.cwd;
-      if (!matches(text([base, tab.title, agent, status, tab.type, folder]))) continue;
+      // The automation name is more useful than an agent topic containing a run id and PROMPT.md.
+      const automationTab = terminal && ws.kind === "automation";
+      const executor = ws.automation?.executor;
+      const model = automationTab && executor?.type === "agent" ? executor.agent.model : taskRole?.model;
+      const managed = automationTab || !!taskRole;
+      const context = managed ? parent?.name : title;
+      const provider = [agent, model].filter(Boolean).join(" ");
+      if (!matches(text([base, tab.title, provider, status, tab.type, kind, context, folder]))) continue;
       results.push({
         key: `tab:${ws.id}:${tab.id}`,
         workspaceId: ws.id,
+        destination: automationTab ? title : `${title} / ${tab.title}`,
         viewId: tab.id,
-        title: tab.title,
-        detail: [title, agent, branch].filter(Boolean).join(" · "),
+        icon,
+        kind,
+        title: managed ? title : tab.title,
+        fullTitle: tab.title,
+        detail: [context, provider, branch].filter(Boolean).join(" · "),
         status,
         tone: reason ? "warning" : tab.tone,
         activity: activityTime(signal?.lastActivity || ws.lastWorkedAt),
@@ -361,6 +445,18 @@ const found = computed<Row[]>(() => {
   }
   return [...byName, ...byFolder];
 });
+
+const recentTabs = useRecentTabs(() => props.open);
+const previous = computed(() => {
+  if (!props.open || query.value) return null;
+  // Look up a live tab before applying Running/Needs action. Skip closed and hidden tabs.
+  for (const key of recentTabs.value) {
+    const row = found.value.find((candidate) => candidate.key === key);
+    if (row) return row;
+  }
+  return null;
+});
+
 watch(
   () => [props.open, store.myActiveProfileId] as const,
   async ([open], _, onCleanup) => {
@@ -381,12 +477,16 @@ watch(
   },
   { immediate: true },
 );
-watch([query, filter], () => {
-  selected.value = 0;
-  if (resultsEl.value) resultsEl.value.scrollTop = 0;
-});
-watch(allRows, () => {
-  selected.value = Math.min(selected.value, Math.max(0, allRows.value.length - 1));
+watch([allRows, query, filter], ([next, text, mode], [before, oldText, oldMode]) => {
+  if (text !== oldText || mode !== oldMode) {
+    selected.value = 0;
+    if (resultsEl.value) resultsEl.value.scrollTop = 0;
+    return;
+  }
+  // An agent can finish while the user is about to press Enter.
+  const key = before[selected.value]?.key;
+  const index = next.findIndex((row) => row.key === key);
+  selected.value = index >= 0 ? index : Math.min(selected.value, Math.max(0, next.length - 1));
 });
 watch(selected, async () => {
   await nextTick();
@@ -399,7 +499,7 @@ async function choose(row: Row) {
   if (opening.value) return;
   if (row.resultId) {
     notifications.openPanelOnSession(row.resultId);
-    emit("close", true);
+    emit("close", "alerts");
     return;
   }
   opening.value = true;
@@ -454,12 +554,12 @@ async function choose(row: Row) {
           workspaceId: item.workspaceId,
           agentResume: true,
         });
-      emit("close", true);
+      emit("close", "tab");
       return;
     }
     if (row.workspaceId !== store.myActiveWorkspaceId) await store.activateWorkspaceInGrid(row.workspaceId);
     if (row.viewId) await store.activateView(row.viewId);
-    emit("close", true);
+    emit("close", "tab");
   } catch (error) {
     notifications.showError("Could not open session", error, { workspaceId: row.workspaceId });
   } finally {
@@ -468,19 +568,29 @@ async function choose(row: Row) {
   }
 }
 async function onKeydown(event: KeyboardEvent) {
+  if (event.isComposing || opening.value) return;
   if (searchSources.value?.cycle(event)) return;
-  if (event.key === "Tab" && !event.shiftKey && !event.isComposing) {
+  if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+  if (event.key === "Tab") {
     const index = FILTERS.findIndex((option) => option.value === filter.value);
     selectedFilter.value = FILTERS[(index + 1) % FILTERS.length].value;
     return;
   }
-  if (event.isComposing || !allRows.value.length) return;
+  if (event.key === "ArrowLeft" && previous.value && !event.repeat) {
+    event.preventDefault();
+    event.stopPropagation();
+    await choose(previous.value);
+    return;
+  }
+  if (!allRows.value.length) return;
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault();
+    event.stopPropagation();
     selected.value =
       (selected.value + (event.key === "ArrowDown" ? 1 : -1) + allRows.value.length) % allRows.value.length;
   } else if (event.key === "Enter" && allRows.value[selected.value]) {
     event.preventDefault();
+    event.stopPropagation();
     await choose(allRows.value[selected.value]);
   }
 }
@@ -574,6 +684,23 @@ async function onKeydown(event: KeyboardEvent) {
   color: var(--text);
   font-weight: 600;
 }
+.navigator__filters .navigator__previous {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  margin-left: auto;
+  color: var(--text);
+}
+.navigator__previous svg {
+  flex: none;
+}
+.navigator__previous span {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .navigator__results {
   min-height: 0;
   max-height: 52dvh;
@@ -615,9 +742,34 @@ async function onKeydown(event: KeyboardEvent) {
   background: color-mix(in srgb, var(--accent) 18%, transparent);
   box-shadow: inset 3px 0 var(--accent);
 }
-.navigator__folder {
+.navigator__icon {
   grid-area: icon;
-  color: var(--accent);
+  color: var(--kind-color, var(--secondary));
+}
+.navigator__results button[data-kind^="Automation"] {
+  --kind-color: var(--status-merged);
+}
+.navigator__results button[data-kind^="Task"] {
+  --kind-color: var(--success-fg);
+}
+.navigator__results button[data-kind="Agent"] {
+  --kind-color: var(--status-review);
+}
+.navigator__heading {
+  grid-area: title;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.navigator__kind {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: color-mix(in srgb, var(--kind-color, var(--secondary)) 60%, var(--text));
+  background: color-mix(in srgb, var(--kind-color, var(--secondary)) 13%, transparent);
 }
 .navigator__title,
 .navigator__detail,
@@ -627,12 +779,11 @@ async function onKeydown(event: KeyboardEvent) {
   text-overflow: ellipsis;
 }
 .navigator__title {
-  grid-area: title;
   font-size: var(--font-size-body);
   font-weight: 500;
   line-height: 18px;
 }
-.navigator__folder + .navigator__title {
+.navigator__heading--workspace .navigator__title {
   font-weight: 650;
 }
 .navigator__detail {
@@ -698,6 +849,9 @@ async function onKeydown(event: KeyboardEvent) {
   font-size: 12px;
 }
 @media (max-width: 540px) {
+  .navigator__previous span {
+    display: none;
+  }
   .source-hint {
     display: none;
   }
@@ -711,6 +865,17 @@ async function onKeydown(event: KeyboardEvent) {
   }
 }
 @media (max-width: 480px) {
+  .navigator__filters button {
+    padding-inline: 5px;
+    white-space: nowrap;
+  }
+  .navigator__heading {
+    gap: 4px;
+  }
+  .navigator__kind {
+    padding-inline: 3px;
+    font-size: 10px;
+  }
   .navigator__results button {
     grid-template-columns: 14px minmax(0, 1fr) 92px;
     grid-template-areas:

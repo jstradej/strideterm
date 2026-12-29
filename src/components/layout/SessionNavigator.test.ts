@@ -108,6 +108,95 @@ describe("SessionNavigator", () => {
     updatedAt: "2026-12-22T12:00:00.000Z",
   };
 
+  it("labels sessions by origin and role, including automated tasks, and searches the original tab title", async () => {
+    const store = useAppStore();
+    seedWorkspace(store, { Agent: { activity: "running" } });
+    const payload = store.payload!;
+    const here = payload.appState.workspaces[0];
+    store.payload = {
+      ...payload,
+      appState: {
+        ...payload.appState,
+        workspaces: [
+          {
+            ...here,
+            panels: [
+              ...here.panels,
+              { id: "shell", command: "", title: "Shell" },
+              { id: "remote", command: "", title: "Production", launch: { kind: "ssh" } },
+            ],
+          },
+          {
+            ...here,
+            id: "auto",
+            name: "test status",
+            kind: "automation",
+            automation: {
+              parentWorkspaceId: "here",
+              executor: { type: "agent", agent: { providerId: "claude", model: "opus" } },
+            },
+            panels: [{ id: "run", title: "Agent (Automation run 0a154ecb PROMPT.md)", command: "claude" }],
+          },
+          ...["here", "auto"].map((parentWorkspaceId) => ({
+            ...here,
+            id: "task-" + parentWorkspaceId,
+            kind: "task",
+            name: "Check changes",
+            task: {
+              parentWorkspaceId,
+              workerPanelId: "work",
+              judgePanelId: "check",
+              workerProviderConfig: { providerId: "codex", model: "test" },
+              judgeProviderConfig: { providerId: "claude", model: "opus" },
+            },
+            panels: [
+              { id: "work", title: "Worker", command: "codex" },
+              { id: "check", title: "Judge", command: "claude" },
+            ],
+          })),
+        ],
+      },
+    } as unknown as NonNullable<typeof store.payload>;
+    const wrapper = mount(SessionNavigator, { props: { open: true } });
+    const kinds = () => wrapper.findAll(".navigator__kind").map((badge) => badge.text());
+    expect(kinds()).toEqual([
+      "Agent",
+      "Terminal",
+      "SSH",
+      "Automation",
+      "Task · Worker",
+      "Task · Judge",
+      "Automation · Worker",
+      "Automation · Judge",
+    ]);
+    await wrapper.get("input").setValue("automation judge");
+    expect(kinds()).toEqual(["Automation · Judge"]);
+    await wrapper.get("input").setValue("0a154ecb");
+    expect(wrapper.get(".navigator__title").text()).toBe("test status");
+    expect(wrapper.get(".navigator__detail").text()).toBe("Here · claude opus");
+    wrapper.unmount();
+  });
+
+  it("keeps the keyboard selection when another agent finishes under the pointer", async () => {
+    const store = useAppStore();
+    const running = { activity: "running" };
+    seedWorkspace(store, { First: running, Second: running, Third: running });
+    vi.spyOn(store, "activateWorkspaceInGrid").mockResolvedValue();
+    const activate = vi.spyOn(store, "activateView").mockResolvedValue();
+    const wrapper = mount(SessionNavigator, { props: { open: true, preferRunning: true } });
+    const input = wrapper.get("input");
+    await input.trigger("keydown", { key: "ArrowDown" });
+    await wrapper.get('[role="option"]').trigger("mouseenter");
+    seedWorkspace(store, { First: { activity: "idle" }, Second: running, Third: running });
+    await wrapper.vm.$nextTick();
+    expect(wrapper.get('[aria-selected="true"] .navigator__title').text()).toBe("Second");
+    expect(input.attributes("aria-activedescendant")).toBe("session-option-0");
+    await input.trigger("keydown", { key: "Enter" });
+    await wrapper.vm.$nextTick();
+    expect(activate).toHaveBeenCalledWith("here:Second");
+    wrapper.unmount();
+  });
+
   it("filters to running terminals and to tabs that need the user", async () => {
     const store = useAppStore();
     seedWorkspace(store, {

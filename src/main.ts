@@ -184,7 +184,8 @@ void bootstrapMobileSessionFromFragment().then(async (handled) => {
 
   terminalStore.init(api, APP_CONFIG, {
     getActiveSessionId: () => appStore.activeSessionId,
-    getOverlay: () => appStore.overlay,
+    // Search panels live outside the dialog stack. Workspace changes underneath them must leave the input focused.
+    getOverlay: () => appStore.overlay || document.querySelector(".project-search"),
     getPayload: () => appStore.payload,
   });
 

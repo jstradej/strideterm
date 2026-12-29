@@ -574,13 +574,17 @@ function closeQuickOpen() {
   quickOpenWorkspace.value = null;
   restoreSearchFocus();
 }
-function closeSessionNavigator(opened = false) {
+async function closeSessionNavigator(opened?: "tab" | "alerts") {
   sessionNavigator.value = null;
   if (!opened) return restoreSearchFocus();
   searchOpener = null;
   // Picking the workspace that is already active activates nothing.
   store.dashboardOpen = false;
   closeSidebar();
+  if (opened === "tab") {
+    await nextTick();
+    useTerminalStore().focusActiveTerminal();
+  }
 }
 function openSearch(source?: string, sessionMode: "shortcut" | "all" = "all") {
   const ws = projectFolderWorkspace.value;

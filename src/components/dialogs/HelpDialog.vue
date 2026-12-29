@@ -27,9 +27,10 @@
           <dd style="color: var(--muted)">New workspace</dd>
           <dt style="color: var(--accent); font-weight: 700">Ctrl twice</dt>
           <dd style="color: var(--muted)">
-            Open Sessions with Running, Needs action or All, in that order. Type to search all sessions or press Tab to
-            filter. Shift+Tab switches to project files and connected issue trackers. In Files, press ↓ on an empty list
-            to browse, or → to complete a path and enter line:column.
+            Open Sessions with Running, Needs action or All, in that order. Use ↑ or ↓ and Enter to open a tab. Press ←
+            with an empty search to return to the previous tab, even in another workspace. Type to search all sessions
+            or press Tab to filter. Shift+Tab switches to project files and connected issue trackers. In Files, press ↓
+            on an empty list to browse, or → to complete a path and enter line:column.
           </dd>
           <dt style="color: var(--accent); font-weight: 700">Ctrl/Cmd + R</dt>
           <dd style="color: var(--muted)">Restart active terminal or refresh Commander panels</dd>
