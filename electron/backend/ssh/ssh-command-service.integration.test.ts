@@ -3,7 +3,7 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import ssh2 from "ssh2";
 import type { AuthContext, Connection, ServerChannel } from "ssh2";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import type { CredentialStore } from "../shared/credential-store.js";
 import { createSshCommandService } from "./ssh-command-service.js";
 import { SshManager } from "./ssh-manager.js";
@@ -216,13 +216,21 @@ describe("Built-in SSH command service", () => {
     const port = await listen(passwordAuth, () => commandStarted());
     const { service, sshManager } = fixture(port);
 
-    const resultPromise = service.runCommand({ hostId: "host-local", command: "sleep forever", timeoutMs: 80 });
-    await started;
-    const result = await resultPromise;
+    // The deadline includes the handshake. On a busy worker it could expire
+    // before exec and leave us waiting for a command that will never start.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const resultPromise = service.runCommand({ hostId: "host-local", command: "sleep forever", timeoutMs: 80 });
+      await started;
+      await vi.advanceTimersByTimeAsync(80);
+      const result = await resultPromise;
 
-    expect(result.timedOut).toBe(true);
-    expect(sshManager.activeSessions.size).toBe(0);
-    expect(sshManager.pendingPrompts.size).toBe(0);
+      expect(result.timedOut).toBe(true);
+      expect(sshManager.activeSessions.size).toBe(0);
+      expect(sshManager.pendingPrompts.size).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("cancels an in-flight command when its request is aborted", async () => {
