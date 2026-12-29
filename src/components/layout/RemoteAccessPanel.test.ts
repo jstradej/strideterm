@@ -4,6 +4,12 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import RemoteAccessPanel from "./RemoteAccessPanel.vue";
 import { MOBILE_TRIAL_WARNING_WINDOW_MS } from "../../lib/mobile-access-warning.js";
 
+async function advanceThroughWarningWindow() {
+  // Run the three days of minute ticks synchronously, then flush the final Vue render.
+  vi.advanceTimersByTime(MOBILE_TRIAL_WARNING_WINDOW_MS);
+  await nextTick();
+}
+
 const mocks = vi.hoisted(() => ({
   openRemoteAccessDialog: vi.fn(),
   copyText: vi.fn(),
@@ -180,7 +186,7 @@ describe("RemoteAccessPanel", () => {
       expect(wrapper.find(".remote-pill--mobile-warning").exists()).toBe(false);
       await vi.advanceTimersByTimeAsync(1_001);
       expect(wrapper.find(".remote-pill--mobile-warning .remote-pill__label-full").text()).toMatch(/\d+h \d+m left/);
-      await vi.advanceTimersByTimeAsync(MOBILE_TRIAL_WARNING_WINDOW_MS);
+      await advanceThroughWarningWindow();
       expect(wrapper.find(".remote-pill--mobile-warning .remote-pill__label-full").text()).toBe("Mobile · Ended");
     } finally {
       wrapper.unmount();
@@ -394,7 +400,7 @@ describe("RemoteAccessPanel", () => {
       expect(wrapper.find(".remote-pill--mobile-warning").exists()).toBe(false);
       await vi.advanceTimersByTimeAsync(1_001);
       expect(wrapper.find(".remote-pill--mobile-warning .remote-pill__label-full").text()).toMatch(/\d+h \d+m left/);
-      await vi.advanceTimersByTimeAsync(MOBILE_TRIAL_WARNING_WINDOW_MS);
+      await advanceThroughWarningWindow();
       expect(wrapper.find(".remote-pill--mobile-warning .remote-pill__label-full").text()).toBe("Mobile · Ended");
     } finally {
       wrapper.unmount();
@@ -417,7 +423,7 @@ describe("RemoteAccessPanel", () => {
       expect(wrapper.find(".remote-pill--mobile-warning").exists()).toBe(false);
       await vi.advanceTimersByTimeAsync(5_001);
       expect(wrapper.find(".remote-pill--mobile-warning .remote-pill__label-full").text()).toMatch(/\d+h \d+m left/);
-      await vi.advanceTimersByTimeAsync(MOBILE_TRIAL_WARNING_WINDOW_MS);
+      await advanceThroughWarningWindow();
       expect(wrapper.find(".remote-pill--mobile-warning .remote-pill__label-full").text()).toBe("Mobile · Ended");
     } finally {
       wrapper.unmount();
