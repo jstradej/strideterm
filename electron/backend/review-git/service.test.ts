@@ -2,9 +2,9 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+import { useReviewGitRepos } from "../../../test/helpers/review-git-repos.js";
 import type { AppState, WorkspaceState } from "../../shared/types/state.js";
 import { REVIEW_GIT_OPERATION_CHANNEL } from "../../shared/review-git-events.js";
 import { BaseProviderManager } from "../shared/base-manager.js";
@@ -37,27 +37,10 @@ interface Fixture {
   stores: { github: { query: ReturnType<typeof vi.fn> }; system: { query: ReturnType<typeof vi.fn> } };
 }
 
-const dirs: string[] = [];
+const createRepos = useReviewGitRepos(git, "pr-7-feature", { main: "one\ntwo\nthree\n", feature: "f\n" });
 
 async function createFixture(overrides: { workspaceProfile?: string } = {}): Promise<Fixture> {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-review-git-service-"));
-  dirs.push(root);
-  const remote = path.join(root, "remote.git");
-  const seed = path.join(root, "seed");
-  const checkout = path.join(root, "checkout");
-  git(root, ["init", "--bare", "-q", "-b", "main", remote]);
-  git(root, ["clone", "-q", remote, seed]);
-  await fs.writeFile(path.join(seed, "a.txt"), "one\ntwo\nthree\n");
-  git(seed, ["add", "."]);
-  git(seed, ["commit", "-q", "-m", "A"]);
-  git(seed, ["push", "-q", "origin", "HEAD:refs/heads/main"]);
-  git(seed, ["checkout", "-q", "-b", "feature"]);
-  await fs.writeFile(path.join(seed, "f.txt"), "f\n");
-  git(seed, ["add", "."]);
-  git(seed, ["commit", "-q", "-m", "feature 1"]);
-  git(seed, ["push", "-q", "origin", "feature"]);
-  git(root, ["clone", "-q", remote, checkout]);
-  git(checkout, ["checkout", "-q", "-b", "pr-7-feature", "origin/feature"]);
+  const { root, remote, seed, checkout } = await createRepos();
   git(checkout, ["config", "user.name", "T"]);
   git(checkout, ["config", "user.email", "t@e"]);
 
@@ -137,10 +120,6 @@ async function createFixture(overrides: { workspaceProfile?: string } = {}): Pro
   });
   return { root, remote, seed, checkout, state, workspace, manager, events, broadcasts, service, bridge, stores };
 }
-
-afterEach(async () => {
-  await Promise.all(dirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true, maxRetries: 5 })));
-});
 
 const ui = { profileId: "default", requester: { source: "ui" as const } };
 

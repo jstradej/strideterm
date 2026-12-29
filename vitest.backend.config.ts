@@ -37,6 +37,10 @@ export default defineConfig({
     // there, so point both sides of the hook — runtime.ts and notify.mjs — at
     // a scratch directory instead.
     env: {
+      // Reuse compiled dependencies across isolated workers and local reruns.
+      // CI supplies its own job-scoped directory.
+      NODE_COMPILE_CACHE:
+        process.env.NODE_COMPILE_CACHE ?? fileURLToPath(new URL("./node_modules/.cache/node-compile", import.meta.url)),
       STRIDETERM_HOOKS_DIR: fileURLToPath(new URL("./node_modules/.tmp/strideterm-hooks-test", import.meta.url)),
     },
   },

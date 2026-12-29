@@ -112,6 +112,14 @@ export async function setupAttached(overrides: any = {}) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-companion-"));
   const source = createSourceWorkspace({ cwd: tmp, ...overrides.source });
   const runner = new AgentTaskRunner();
+  // The fake terminal accepts input immediately. Keep the provider's write
+  // strategy and the asynchronous Enter, without waiting for a real CLI.
+  const strategy = runner._resolveInjectionStrategy.bind(runner);
+  runner._resolveInjectionStrategy = (...args) => ({
+    ...strategy(...args),
+    submitDelayMs: 1,
+    clearSettleMs: 1,
+  });
   const companionWorkspace = runner.createCompanionTaskWorkspace({
     state: { workspaces: [source] },
     workerWorkspaceId: source.id,

@@ -69,6 +69,8 @@ npm run test:e2e
 
 `npm test` runs the UI and backend unit tests plus packaging configuration tests. `npm run test:e2e` runs the browser end-to-end suite against a mock backend. `npm run test:e2e:electron` runs the desktop Electron end-to-end suite and builds the app first. Use `npm run test:e2e:electron:visual` for visual regression checks; `npm run test:e2e:electron:update` refreshes their reference images.
 
+For a quick local check, `npm run test:changed` asks Vitest to find tests affected by changes since `HEAD` and always runs the Node packaging and startup tests. Vitest can miss dependencies loaded through dynamic paths or file reads. Run `npm test` before submitting changes.
+
 On macOS, run `bash test/ios-webview-settings/run.sh` to exercise Settings with an iPhone simulator, the native keyboard, and device rotation. See the [iOS WebView test guide](../test/ios-webview-settings/README.md) for setup and screenshots.
 
 ## Build and package

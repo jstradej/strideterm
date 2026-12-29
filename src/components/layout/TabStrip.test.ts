@@ -617,12 +617,9 @@ describe("TabStrip — relocated Companion Primary", () => {
     expect(dragover.defaultPrevented).toBe(true);
     expect(dataTransfer.dropEffect).toBe("move");
 
-    const drop = new Event("drop", { bubbles: true, cancelable: true });
-    Object.defineProperties(drop, {
-      dataTransfer: { value: dataTransfer },
-      clientX: { value: -1 },
-    });
-    tabs[0].element.dispatchEvent(drop);
+    // Both the tab and the strip listen for drop. Vue Test Utils timestamps
+    // the event so Vue lets it bubble even in the same millisecond as mount.
+    await tabs[0].trigger("drop", { dataTransfer, clientX: -1 });
     await flushPromises();
     expect(reorder).toHaveBeenCalledExactlyOnceWith(["board-2", "board-1"]);
 

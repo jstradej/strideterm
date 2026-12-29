@@ -1,0 +1,44 @@
+name: Lint and layout checks
+
+on:
+  workflow_call:
+    inputs:
+      linux-runner:
+        type: string
+        required: true
+      macos-layout:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    # Keep one Apple Silicon runner per workflow for the app and Electron.
+    # Chromium uses its own Vite server and can share the Intel lint checkout.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ["${{ inputs.linux-runner }}", windows-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+        id: install
+      - name: Lint (includes security static analysis)
+        run: npm run lint
+        # Typed ESLint rules can exhaust a 4 GB heap even with the three
+        # separate ESLint invocations in npm run lint.
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+      - name: macOS layout regressions
+        if: "!cancelled() && inputs.macos-layout && runner.os == 'macOS' && steps.install.outcome == 'success'"
+        timeout-minutes: 15
+        uses: ./.github/actions/layout-tests
+        with:
+          os: ${{ matrix.os }}

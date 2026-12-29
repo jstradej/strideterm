@@ -24,6 +24,18 @@ import { createPeerHost } from "./peers/peer-host.js";
 import { createRuntimePeers, peerWindowClientId } from "./runtime-peers.js";
 import type { Logger } from "./logger.js";
 
+// Approval is immediate on loopback. Keep the real pairing exchange, but
+// don't wait four seconds for each device to notice it. The default cadence
+// and retry behaviour are covered with a controlled clock in peer-client.test.
+vi.mock("./peers/peer-client.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./peers/peer-client.js")>();
+  return {
+    ...actual,
+    createPeerClient: (deps: Parameters<typeof actual.createPeerClient>[0]) =>
+      actual.createPeerClient({ ...deps, pollIntervalMs: 20 }),
+  };
+});
+
 type LogCall = { level: string; label: string; message: string; meta?: Record<string, unknown> };
 const logCalls = vi.hoisted(() => [] as LogCall[]);
 // Records every call and still forwards it to the real logger.

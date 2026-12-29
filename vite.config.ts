@@ -1,4 +1,5 @@
 import { defineConfig } from "vite";
+import { configDefaults } from "vitest/config";
 import { fileURLToPath } from "node:url";
 import { resolve, sep } from "node:path";
 import { createRequire } from "node:module";
@@ -29,6 +30,15 @@ const sharedNodeModules = monacoPathParts.slice(0, monacoPathParts.lastIndexOf("
 // versions that have Web Storage, and CI still runs Node 22. `in` doesn't
 // invoke the getter, so this doesn't trip Node's ExperimentalWarning.
 const testExecArgv = "localStorage" in globalThis ? ["--no-experimental-webstorage"] : [];
+
+// These tests replace window.location or need Node's Web Crypto. In a VM
+// context jsdom owns both globals and its location is non-configurable.
+const forkedTests = [
+  "mobile-session-bootstrap.test.ts",
+  "stores/dev-mocks.test.ts",
+  "stores/peer-window.test.ts",
+  "lib/gitlab-review-checkpoint.test.ts",
+];
 
 export default defineConfig({
   plugins: [vue(), createUiPackageExporter()],
@@ -98,7 +108,25 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
-    include: ["**/*.test.js", "**/*.test.ts"],
+    // Recycle long-lived VM workers before retained module graphs fill the
+    // heap on machines where a few workers handle hundreds of files.
+    vmMemoryLimit: "512MB",
+    // Load jsdom once per worker while keeping a fresh VM for each file.
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "ui",
+          pool: "vmThreads",
+          include: ["**/*.test.js", "**/*.test.ts"],
+          exclude: [...configDefaults.exclude, ...forkedTests],
+        },
+      },
+      {
+        extends: true,
+        test: { name: "ui-forks", pool: "forks", include: forkedTests, execArgv: testExecArgv },
+      },
+    ],
     // Polyfill window.matchMedia so jsdom-mounted components that call
     // useIsNarrow / responsive composables don't crash with "matchMedia
     // is not a function" the moment they hit onMounted.
@@ -108,6 +136,5 @@ export default defineConfig({
     // test transformer reads as a filesystem path. Test-only alias so App.vue
     // can be mounted in jsdom; the dev server and the build are untouched.
     alias: { "/splash.png": resolve(__dirname, "src/public/splash.png") },
-    execArgv: testExecArgv,
   },
 });

@@ -1,11 +1,11 @@
 import { execFile } from "node:child_process";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
+import { useReviewGitRepos } from "../../../test/helpers/review-git-repos.js";
 import { createReviewGitEngine, managedReviewBranchAlias, type ReviewGitAuditEntry } from "./engine.js";
 import { createReviewGitLocks } from "./locks.js";
 import type { GitRun } from "./inspect.js";
@@ -60,26 +60,13 @@ interface Fixture {
   setGit(wrapper: (inner: GitRun) => GitRun): void;
 }
 
-let fixtures: Fixture[] = [];
+const createRepos = useReviewGitRepos(git, managedReviewBranchAlias(7, "refs/heads/feature"), {
+  main: "a\n",
+  feature: "f1\n",
+});
 
 async function createFixture({ role = "reviewer" }: { role?: string } = {}): Promise<Fixture> {
-  const root = await mkdtemp(path.join(os.tmpdir(), "strideterm-review-git-"));
-  const remote = path.join(root, "remote.git");
-  const seed = path.join(root, "seed");
-  const checkout = path.join(root, "checkout");
-  await git(root, ["init", "--bare", "-b", "main", remote]);
-  await git(root, ["clone", remote, seed]);
-  await writeFile(path.join(seed, "a.txt"), "a\n");
-  await git(seed, ["add", "."]);
-  await git(seed, ["commit", "-m", "A"]);
-  await git(seed, ["push", "origin", "HEAD:refs/heads/main"]);
-  await git(seed, ["checkout", "-b", "feature"]);
-  await writeFile(path.join(seed, "f.txt"), "f1\n");
-  await git(seed, ["add", "."]);
-  await git(seed, ["commit", "-m", "feature 1"]);
-  await git(seed, ["push", "origin", "feature"]);
-  await git(root, ["clone", remote, checkout]);
-  await git(checkout, ["checkout", "-b", managedReviewBranchAlias(7, "refs/heads/feature"), "origin/feature"]);
+  const { root, remote, seed, checkout } = await createRepos();
 
   const baselines: string[] = [];
   const persistFails = { value: false };
@@ -167,7 +154,6 @@ async function createFixture({ role = "reviewer" }: { role?: string } = {}): Pro
       gitImpl = wrapper(runGit);
     },
   };
-  fixtures.push(fixture);
   return fixture;
 }
 
@@ -180,14 +166,6 @@ function expectStatus<S extends ReviewGitResult["status"]>(
   expect(result.status, JSON.stringify(result)).toBe(status);
   return result as Extract<ReviewGitResult, { status: S }>;
 }
-
-beforeEach(() => {
-  fixtures = [];
-});
-
-afterEach(async () => {
-  for (const fixture of fixtures) await rm(fixture.root, { recursive: true, force: true, maxRetries: 5 });
-});
 
 describe("refresh", () => {
   test("HEAD equal to the live source: no movement, baseline initialized", async () => {

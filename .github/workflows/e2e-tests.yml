@@ -81,7 +81,7 @@ jobs:
           path: test-results/
           retention-days: 7
 
-  # The macOS CI job runs both actions against its existing checkout and build.
+  # ci.yml runs macOS layout checks with lint and Electron E2E with the build.
   e2e-layout-cross-os:
     strategy:
       fail-fast: false
