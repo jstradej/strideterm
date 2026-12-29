@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { createInternalMcpBroker, type InternalMcpGrantContext } from "./internal-mcp/internal-mcp-broker.js";
 import { InternalMcpError } from "./internal-mcp/errors.js";
@@ -24,6 +24,7 @@ const stdioEntry = fileURLToPath(new URL("./internal-mcp-stdio-entry.ts", import
 const cleanups: Array<() => Promise<void>> = [];
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
@@ -74,11 +75,13 @@ async function connect(env: Record<string, string>) {
     command: process.execPath,
     args: ["--import", "tsx", stdioEntry, "--internal-mcp"],
     env: {
-      ...process.env,
+      // The SDK supplies the system environment. Inheriting the parent tab's
+      // MCP flags would advertise providers outside this fixture's grant.
+      ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
       [INTERNAL_MCP_TASKS_ENABLED_ENV]: "1",
       [INTERNAL_MCP_JIRA_ENABLED_ENV]: "1",
       ...env,
-    } as Record<string, string>,
+    },
     stderr: "pipe",
   });
   const client = new Client({ name: "internal-mcp-integration-test", version: "1.0.0" });
@@ -571,6 +574,8 @@ describe("internal MCP stdio end-to-end", () => {
   });
 
   test("tools-only discovery omits the GitHub tools and the broker refuses forged GitHub operations", async () => {
+    // Running tests inside a GitHub-enabled tab must not enable GitHub in the test client.
+    vi.stubEnv(INTERNAL_MCP_GITHUB_ENABLED_ENV, "1");
     const { grant } = await startBroker(createService(), () => true, { tasksEnabled: true, jiraEnabled: false });
     const client = await connect({
       [INTERNAL_MCP_URL_ENV]: grant.url,
@@ -699,13 +704,14 @@ describe("internal MCP stdio end-to-end", () => {
   });
 
   test("the entry refuses to start without a valid connection", () => {
+    const env = getDefaultEnvironment();
     const run = spawnSync(process.execPath, ["--import", "tsx", stdioEntry, "--internal-mcp"], {
-      env: { ...process.env, [INTERNAL_MCP_URL_ENV]: "", [INTERNAL_MCP_CAPABILITY_ENV]: "" },
+      env,
       encoding: "utf8",
     });
     expect(run.status).not.toBe(0);
     expect(run.stderr).toContain("Missing or invalid internal MCP connection environment");
-    const noFlag = spawnSync(process.execPath, ["--import", "tsx", stdioEntry], { encoding: "utf8" });
+    const noFlag = spawnSync(process.execPath, ["--import", "tsx", stdioEntry], { env, encoding: "utf8" });
     expect(noFlag.stderr).toContain("Missing --internal-mcp");
   });
 });
