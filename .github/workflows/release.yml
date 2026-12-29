@@ -92,11 +92,6 @@ jobs:
       - run: npm ci
       - name: Security audit
         run: npx tsx scripts/audit-gate.mts
-      # Windows runs the same tests in test-windows below. Publication needs both.
-      - run: npm test
-        if: matrix.os != 'windows-latest'
-        env:
-          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile
       - run: npm run build
 
       # Drop cpu-features before electron-builder kicks @electron/rebuild.
@@ -136,6 +131,8 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-${{ matrix.os }}
+          # Installers and their blockmaps are already compressed.
+          compression-level: 0
           path: |
             release/*.exe
             release/*.dmg
@@ -147,6 +144,22 @@ jobs:
             release/latest-mac.yml
             release/latest-linux.yml
           if-no-files-found: warn
+
+  # Test the same Ubuntu baseline in parallel with packaging. Keep the
+  # Node-native modules separate from electron-builder's rebuilt copies.
+  test-linux:
+    needs: [bootstrap-check, secret-scan]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+        env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile
 
   test-windows:
     needs: [bootstrap-check, secret-scan]
@@ -199,7 +212,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [build, test-windows, build-macos, sbom]
+    needs: [build, test-linux, test-windows, build-macos, sbom]
     runs-on: ubuntu-latest
     # Only this job needs write access — it creates the GitHub Release.
     # Scoping the permission here (rather than at workflow level) means a

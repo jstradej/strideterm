@@ -15,6 +15,9 @@ jobs:
     with:
       linux-runner: ubuntu-22.04
 
+  test-windows:
+    uses: ./.github/workflows/windows-tests.yml
+
   build:
     permissions:
       contents: read
@@ -44,6 +47,7 @@ jobs:
         run: npm audit signatures
         continue-on-error: true
       - run: npm test
+        if: runner.os != 'Windows'
         env:
           NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile
       - run: npm run build
@@ -63,6 +67,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: nightly-${{ matrix.os }}
+          compression-level: 0
           path: |
             release/*.exe
             release/*.dmg
@@ -72,7 +77,7 @@ jobs:
           retention-days: 7
 
   publish:
-    needs: [build, lint]
+    needs: [build, lint, test-windows]
     runs-on: ubuntu-latest
     # Only this job needs `contents: write` — to delete the previous nightly
     # tag/release and create the new one. Build jobs above stay read-only.

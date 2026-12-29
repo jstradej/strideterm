@@ -2,7 +2,7 @@ name: Windows unit tests
 
 # The full `npm test`, spread over three runners. On one Windows runner it took
 # 18-27 minutes and decided how long both CI and a release had to run.
-# ci.yml and release.yml call the same jobs, so CI exercises what a release relies on.
+# CI, release and nightly all call the same jobs.
 #
 # Upload no artifacts here: release.yml attaches every artifact of its run to the
 # GitHub release.
