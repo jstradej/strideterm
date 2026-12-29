@@ -102,7 +102,7 @@ test("navigate to an agent, inspect its result and review an integration plan", 
     await page.getByRole("button", { name: "Sessions", exact: true }).click();
     const search = page.getByRole("combobox", { name: "Search workspaces and tabs" });
     await search.fill("Parser worker");
-    await expect(page.getByRole("option", { name: /^Parser worker/ })).toBeVisible();
+    await expect(page.getByRole("option", { name: /^Terminal Parser worker\b/ })).toBeVisible();
     await search.fill("Review task result");
     await expect(page.getByRole("option", { name: /Review task result/ })).toBeVisible();
     await search.press("Enter");
