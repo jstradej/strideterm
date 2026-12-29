@@ -238,7 +238,7 @@ export function createAppLayoutState(ctx: AppLayoutStateCtx) {
     const key = (result as AnyApi[])
       .map(
         (t: AnyApi) =>
-          `${t.id}:${t.type}:${t.title}:${t.status}:${t.tone}:${t.isolation || ""}:${t.sessionId || ""}:${t.processRunning ? 1 : 0}:${t.borrowed ? 1 : 0}:${t.loading ? 1 : 0}:${t.revalidating ? 1 : 0}`,
+          `${t.id}:${t.type}:${t.title}:${t.agentProvider || ""}:${t.agentIcon || ""}:${t.status}:${t.tone}:${t.isolation || ""}:${t.sessionId || ""}:${t.processRunning ? 1 : 0}:${t.borrowed ? 1 : 0}:${t.loading ? 1 : 0}:${t.revalidating ? 1 : 0}`,
       )
       .join("|");
     if (key === _prevTabsKey) return _prevTabs;

@@ -428,6 +428,12 @@ button.workspace-chip--alert:hover {
   min-height: 16px;
 }
 
+/* Keep the decorative prefix out of the tab's text and accessible name. */
+[data-agent-icon]::before {
+  content: attr(data-agent-icon);
+  margin-inline-end: 0.35em;
+}
+
 .tab__title-suffix {
   color: var(--muted);
 }

@@ -109,6 +109,7 @@ describe("runtime integration", () => {
         emitTo(fixture, "◐ Oprava loginu");
         await settle();
         expect(tabTitle(fixture)).toEqual(shown);
+        expect(fixture.runtime.getPayload().attention.sessions[sessionId]?.topicAgent).toBe("claude");
         const broadcasts = states.mock.calls.length;
         expect(broadcasts).toBeGreaterThan(0);
         for (const frame of ["◑", "◐", "✳"]) {
@@ -120,6 +121,7 @@ describe("runtime integration", () => {
         expect(tabTitle(fixture)?.primary).toBe("Nový úkol");
         emitTo(fixture, "✳ Claude Code");
         expect(tabTitle(fixture)).toBeUndefined();
+        expect(fixture.runtime.getPayload().attention.sessions[sessionId]?.topicAgent).toBeUndefined();
         expect(fixture.runtime.getPayload().appState.workspaces[1].panels[0].title).toBe("Claude Code");
       });
 

@@ -1030,6 +1030,8 @@ export interface AttentionState {
       programStatus?: TerminalProgramStatus;
       /** The tab's name with the agent's topic; absent when the stored name applies. Runtime-only. */
       tabTitle?: import("../agent-topic.js").TabTitleParts;
+      /** Provider that supplied the live topic, including agents started inside an ordinary shell. */
+      topicAgent?: import("../agent-topic.js").TopicAgent;
       activity?: "idle" | "running" | "done" | string;
       /**
        * Epoch ms when the current "running" stretch began; 0 (or absent) when

@@ -29,6 +29,7 @@ import {
   type ReviewWorkspaceKind,
 } from "../../electron/shared/review-providers.js";
 import { joinTabTitle, type TabTitleParts } from "../../electron/shared/agent-topic.js";
+import { tabAgent } from "./tab-templates.js";
 
 // ---------------------------------------------------------------------------
 // Local structural types used by selectors
@@ -77,6 +78,8 @@ export interface WorkspaceTab {
   title: string;
   /** Set when `title` carries the agent's topic: the two halves, drawn apart. Never save `title` back. */
   titleParts?: TabTitleParts;
+  agentProvider?: string;
+  agentIcon?: string;
   status: string;
   tone: string;
   /** Terminal tab only: the PTY exists (as opposed to a tab nobody started). */
@@ -670,10 +673,12 @@ export function getWorkspaceTabs({
         if (launchedIsolated === true) isolation = "isolated";
         else if (launchedIsolated === false && isSandboxedPanel(activeWorkspace, panel))
           isolation = "restart to isolate";
+        const title = signal?.tabTitle ? joinTabTitle(signal.tabTitle) : session.title;
         return {
           id: session.sessionId,
           type: headlessJudge?.type || "terminal",
-          title: signal?.tabTitle ? joinTabTitle(signal.tabTitle) : session.title,
+          title,
+          ...tabAgent(activeWorkspace, panel, title, signal?.topicAgent, payload?.appState?.tabTemplates),
           ...(signal?.tabTitle && { titleParts: signal.tabTitle }),
           status: headlessJudge?.status ?? disp.status,
           tone: headlessJudge?.tone ?? disp.tone,

@@ -41,10 +41,11 @@
         })
       "
     >
-      <span
-        >{{ tab.titleParts?.primary ?? tab.title
-        }}<span v-if="tab.titleParts" class="tab__title-suffix"> ({{ tab.titleParts.suffix }})</span></span
-      >
+      <span>
+        <span v-if="tab.agentIcon" :data-agent-icon="tab.agentIcon" aria-hidden="true" />{{
+          tab.titleParts?.primary ?? tab.title
+        }}<span v-if="tab.titleParts" class="tab__title-suffix"> ({{ tab.titleParts.suffix }})</span>
+      </span>
       <small class="tab__status">
         <span v-if="tab.tmuxLabel" class="tab__tmux" :title="tab.tmuxLabel" :aria-label="tab.tmuxLabel">tmux</span>
         <TabIsolationBadge :isolation="tab.isolation" />
@@ -93,7 +94,10 @@
       :title="`Switch tab — current: ${compactPickerLabel}`"
       @click.stop="toggleCompactPicker"
     >
-      <span class="tab-strip-compact-picker__label">{{ compactPickerLabel }}</span>
+      <span class="tab-strip-compact-picker__label">
+        <span v-if="activeTabModel?.agentIcon" :data-agent-icon="activeTabModel.agentIcon" aria-hidden="true" />
+        {{ compactPickerLabel }}
+      </span>
       <span class="tab-strip-compact-picker__icon" aria-hidden="true">☰</span>
     </button>
 
@@ -113,6 +117,7 @@
           @click="activateTabFromCompactPicker(tab.id)"
         >
           <span class="tab-strip-compact-picker__item-title">
+            <span v-if="tab.agentIcon" :data-agent-icon="tab.agentIcon" aria-hidden="true" />
             {{ tab.titleParts?.primary ?? tab.title
             }}<span v-if="tab.titleParts" class="tab__title-suffix"> ({{ tab.titleParts.suffix }})</span>
             <small v-if="tab.tmuxLabel" :title="tab.tmuxLabel" :aria-label="tab.tmuxLabel">tmux</small>
@@ -155,6 +160,7 @@ import { useTabDragDrop } from "../../composables/useDragDrop.js";
 import { isFreshAlert, isGitViewId, tabAttentionTitle } from "../../app/helpers.js";
 import { hostedPanelIds, tabSessionId, type TabIsolation } from "../../app/selectors.js";
 import { joinTabTitle, type TabTitleParts } from "../../../electron/shared/agent-topic.js";
+import { tabAgent } from "../../app/tab-templates.js";
 import TabIsolationBadge from "./TabIsolationBadge.vue";
 import TabNoteMarker from "./TabNoteMarker.vue";
 import type { PanelLaunch } from "../../../electron/shared/types/state.js";
@@ -191,6 +197,7 @@ interface TabStripTabModel {
   id: string;
   title: string;
   titleParts?: TabTitleParts;
+  agentIcon?: string;
   status: string;
   sessionId?: string;
   tone?: string;
@@ -294,13 +301,15 @@ const compactTabModels = computed(() => {
       const automationDashboard = p.command === "__automation-dashboard__";
       const viewId = automationDashboard ? `automation-dashboard:${p.id}` : `${wsId}:${p.id}`;
       const tmuxLabel = describeTmuxLaunch(p.launch);
-      const titleParts = (store.payload as AnyApi)?.attention?.sessions?.[viewId]?.tabTitle as
-        TabTitleParts | undefined;
+      const signal = store.payload?.attention?.sessions?.[viewId];
+      const titleParts = signal?.tabTitle;
+      const title = titleParts ? joinTabTitle(titleParts) : p.title || p.id;
       return {
         id: viewId,
         sessionId: automationDashboard ? undefined : viewId,
         type: automationDashboard ? "automation-dashboard" : "terminal",
-        title: titleParts ? joinTabTitle(titleParts) : p.title || p.id,
+        title,
+        ...tabAgent(wsEntry, p, title, signal?.topicAgent, store.payload?.appState?.tabTemplates),
         ...(titleParts && { titleParts }),
         status: "",
         tone: "idle",
@@ -462,6 +471,7 @@ const tabModels = computed<TabStripTabModel[]>(() => {
       sessionId,
       type: tab.type,
       title: tab.title,
+      agentIcon: tab.agentIcon,
       titleParts: tab.titleParts,
       status: suppressStatus ? "" : tab.status,
       tone: suppressStatus ? "idle" : tab.tone,

@@ -231,7 +231,14 @@
               @click="toggleMobileTabPicker"
             >
               <span class="mobile-tab-picker__text">
-                <span class="mobile-tab-picker__label">{{ activeTabLabel || "Tabs" }}</span>
+                <span class="mobile-tab-picker__label">
+                  <span
+                    v-if="activeTabModel?.agentIcon"
+                    :data-agent-icon="activeTabModel.agentIcon"
+                    aria-hidden="true"
+                  />
+                  {{ activeTabLabel || "Tabs" }}
+                </span>
                 <span v-if="activeTabModel" class="mobile-tab-picker__meta">
                   <TabIsolationBadge :isolation="activeTabModel.isolation" />
                   <small
@@ -284,7 +291,10 @@
                   "
                 >
                   <span class="mobile-tab-picker__identity">
-                    <span class="mobile-tab-picker__name">{{ tab.title }}</span>
+                    <span class="mobile-tab-picker__name">
+                      <span v-if="tab.agentIcon" :data-agent-icon="tab.agentIcon" aria-hidden="true" />
+                      {{ tab.title }}
+                    </span>
                     <TabIsolationBadge :isolation="tab.isolation" />
                   </span>
                   <small

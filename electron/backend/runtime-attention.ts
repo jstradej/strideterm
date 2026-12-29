@@ -192,7 +192,7 @@ export function createRuntimeAttentionManager({
         alertKind: panelAlert?.kind ?? null,
         alertedAt: panelAlert?.at ?? null,
         ...(signal.programStatus && { programStatus: signal.programStatus }),
-        ...(parts && { tabTitle: parts }),
+        ...(parts && { tabTitle: parts, topicAgent: signal.agentTopic?.agent }),
         activity: signal.activity || "idle",
         // Epoch ms, 0 when not running — same numeric shape as
         // lastCommandFinishedAt below. Runtime-only, never persisted.

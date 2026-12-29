@@ -56,6 +56,37 @@ function makePayload(sessions: SessionInput[]): StatePayload {
 }
 
 describe("TabStrip", () => {
+  test("decorates agent tabs without changing titles or doubling a custom icon", async () => {
+    const store = useAppStore();
+    const payload = makePayload([
+      { id: "ws1:a", panelId: "a", title: "CVE", launch: { command: "claude --model opus" } },
+      { id: "ws1:b", panelId: "b", title: "TTL" },
+      { id: "ws1:c", panelId: "c", title: "⚙️ Build", launch: { command: "codex" } },
+      { id: "ws1:d", panelId: "d", title: "Shell" },
+    ]);
+    payload.attention = {
+      sessions: { "ws1:b": { topicAgent: "codex", tabTitle: { primary: "TTL", suffix: "Live TTL" } } },
+    } as unknown as StatePayload["attention"];
+    store.payload = payload;
+    const wrapper = mount(TabStrip);
+    const icons = () => wrapper.findAll("[data-agent-icon]").map((icon) => icon.attributes("data-agent-icon"));
+    expect(icons()).toEqual(["🤖", "🧠"]);
+    expect(wrapper.get('[data-view-id="ws1:b"] > span').text()).toBe("TTL (Live TTL)");
+    store.payload = {
+      ...payload,
+      appState: {
+        ...payload.appState,
+        tabTemplates: [
+          { id: "codex", title: "Codex", command: "codex", icon: "🌊" },
+          { id: "claude", title: "Claude", command: "claude", icon: "bot" },
+        ],
+      },
+    } as StatePayload;
+    await flushPromises();
+    expect(icons()).toEqual(["🤖", "🌊"]);
+    wrapper.unmount();
+  });
+
   test("mutes the agent topic suffix and leads the tooltip with the full title", async () => {
     const store = useAppStore();
     const payload = makePayload([{ id: "ws1:a", panelId: "a", title: "Backend", status: "running" }]);
