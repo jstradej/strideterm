@@ -4,6 +4,7 @@ import {
   buildTerminalTextSnapshot,
   MAX_SNAPSHOT_CHARS,
   MAX_SNAPSHOT_SCROLLBACK_LINES,
+  terminalTail,
 } from "./terminal-text-snapshot.js";
 
 /**
@@ -25,6 +26,33 @@ function makeTerm(options: { cols?: number; rows?: number; scrollback?: number }
 function write(term: Terminal, data: string): Promise<void> {
   return new Promise((resolve) => term.write(data, resolve));
 }
+
+describe("terminalTail", () => {
+  test("a tall terminal with only a few lines still has a preview", async () => {
+    const term = makeTerm({ rows: 100 });
+    await write(term, "first\r\n\r\nlast\r\n");
+    expect(terminalTail(term.buffer.active, 80)).toBe("first\n\nlast");
+  });
+
+  test("keeps output below a cursor moved back to the top", async () => {
+    const term = makeTerm({ rows: 100 });
+    await write(term, "first\r\nlast\x1b[H");
+    expect(terminalTail(term.buffer.active, 80)).toBe("first\nlast");
+  });
+
+  test("keeps spaces between wrapped words without adding padding before a wide glyph", async () => {
+    const term = makeTerm({ cols: 6 });
+    await write(term, "abcde fghij\r\nabcde你好");
+    expect(terminalTail(term.buffer.active, 80)).toBe("abcde fghij\nabcde你好");
+  });
+
+  test("reads the last physical rows even when the viewer scrolled up", async () => {
+    const term = makeTerm({ rows: 3 });
+    await write(term, "one\r\ntwo\r\nthree\r\nfour\r\nfive");
+    term.scrollToTop();
+    expect(terminalTail(term.buffer.active, 2)).toBe("four\nfive");
+  });
+});
 
 describe("buildTerminalTextSnapshot", () => {
   test("keeps hard newlines and blank lines, drops the unwritten screen below", async () => {

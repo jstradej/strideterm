@@ -194,8 +194,20 @@ export function buildTerminalTextSnapshot(
 /** The end of the active buffer even when the viewer has scrolled up. */
 export function terminalTail(buffer: IBuffer, lineCount: number): string {
   const lines: string[] = [];
-  const start = Math.max(0, buffer.length - lineCount);
-  for (let index = start; index < buffer.length; index += 1) {
+  // Unwritten rows below the cursor can fill the entire preview on a tall
+  // screen. A TUI may also move the cursor above text, so check those rows.
+  let end = buffer.length;
+  const cursorRow = buffer.baseY + buffer.cursorY;
+  while (
+    end > cursorRow + 1 &&
+    !buffer
+      .getLine(end - 1)
+      ?.translateToString(true)
+      .trim()
+  )
+    end -= 1;
+  const start = Math.max(0, end - lineCount);
+  for (let index = start; index < end; index += 1) {
     const line = buffer.getLine(index);
     if (!line) {
       continue;
