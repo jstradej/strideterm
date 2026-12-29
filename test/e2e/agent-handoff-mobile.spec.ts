@@ -174,6 +174,33 @@ test.describe("Mobile WebView at 360 px", () => {
     assertNoErrors(page);
   });
 
+  test("offers handoff when the phone rebuilt an idle tab for a running local Codex", async ({ page }) => {
+    mock = await startMockServer({
+      fixture: "multi-workspace",
+      patchState(payload) {
+        const session = payload.workspace.sessions.find((item: { sessionId: string }) => item.sessionId === SESSION);
+        // The mobile viewer can open a different workspace than the desktop.
+        // Its reconstructed session has no live process status on first visit.
+        Object.assign(session, { command: "codex --yolo", title: "Codex", status: "idle" });
+        for (const workspace of [payload.workspace.workspace, ...payload.appState.workspaces]) {
+          if (workspace.id !== "ws-frontend") continue;
+          const panel = workspace.panels.find((item: { id: string }) => item.id === "panel-claude");
+          Object.assign(panel, { command: session.command, title: session.title });
+        }
+        payload.attention.sessions = {
+          [SESSION]: { workspaceId: "ws-frontend", activity: "running", agentLike: true },
+        };
+        payload.attention.isolation = { [SESSION]: false };
+      },
+    });
+    await openApp(page, mock);
+    await page.locator("[data-role='mobile-tab-picker-trigger']").tap();
+    await page.getByRole("button", { name: "Actions for Codex" }).tap();
+    await page.getByRole("button", { name: "Hand over to another agent…" }).tap();
+    await expect(page.getByRole("dialog", { name: "Hand over to another agent" })).toContainText("Codex · Frontend");
+    assertNoErrors(page);
+  });
+
   test("opens the handoff from the tab list", async ({ page }) => {
     await start("multi-workspace");
     await openApp(page, mock);

@@ -683,7 +683,9 @@ export function getWorkspaceTabs({
           status: headlessJudge?.status ?? disp.status,
           tone: headlessJudge?.tone ?? disp.tone,
           busy: headlessJudge ? headlessJudge.tone === "running" : disp.busy,
-          processRunning: session.status === "running",
+          // A remote viewer can reconstruct a workspace with cached or idle session status.
+          // Only running local PTYs appear in the live isolation map, including unsandboxed ones.
+          processRunning: session.status === "running" || typeof launchedIsolated === "boolean",
           persistent: Boolean(panel),
           closable: true,
           ...(isolation ? { isolation } : {}),
