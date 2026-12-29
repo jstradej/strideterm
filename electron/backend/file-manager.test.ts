@@ -719,6 +719,21 @@ describe("file-manager git integration", () => {
     expect(missing.missing).toBe(true);
   });
 
+  test("Git diffs use the same profile roots as working files", async () => {
+    setAllowedRootsResolver((profile) => (profile === "other" ? [] : [tmpRoot]));
+    try {
+      await expect(withCallerProfile("other", () => computeFileDiff(repo, "README.md"))).rejects.toThrow(
+        "Root path not allowed",
+      );
+      await expect(withCallerProfile("owner", () => computeFileDiff(repo, "README.md"))).resolves.toMatchObject({
+        leftContent: "# Initial\n",
+        rightContent: "# Initial\nChanged\n",
+      });
+    } finally {
+      setAllowedRootsResolver(() => [tmpRoot]);
+    }
+  });
+
   test("computeFileDiff vs HEAD vs commit produce different left/right content", async () => {
     const vsHead = await computeFileDiff(repo, "README.md", { source: "head" });
     expect(vsHead.ok).toBe(true);
