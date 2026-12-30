@@ -122,16 +122,13 @@ const TOKEN_PATTERNS: Array<[RegExp, string]> = [
     /("(?:token|ticket|pat|access[_-]?token|api[_-]?key|subscription[_-]?key|subscriptionKey|password|client[_-]?certificate[_-]?password|passphrase|secret|secretHash|botToken|idToken|refreshToken|refresh_token|id_token|strideterm_session|oobCode|claimSecret|claimSecretHash|continueUrl|link|client_secret|clientSecret|returnCode)"\s*:\s*")[^"]+/gi,
     `$1${REDACTED}`,
   ],
-  // Any JWT-shaped string, wherever it appears.
-  //
-  // Review 2 §"Logy a diagnostika" asks for redaction not to depend on the field NAME alone, since
-  // a value can be a composite URL or a JSON blob whose own key we never see — an error message
-  // like `TypeError: fetch failed (https://…?auth=eyJhbGciOi…)` has no field name at all. Firebase
-  // ID tokens and App Check tokens are JWTs, so matching the shape catches them in a message body,
-  // a query string, a header dump or a nested payload, no matter how they got there.
-  // The header segment is bounded for the same quadratic reason; headers are far shorter than this.
-  [/\beyJ[A-Za-z0-9_-]{8,4096}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+/g, REDACTED],
 ];
+
+// Firebase ID and App Check tokens can occur anywhere in a log message, even without a field name.
+// Check for a segment between dots first. A long run of adjacent eyJ prefixes would
+// otherwise make the header match scan up to 4096 characters again at every word boundary.
+const JWT_MIDDLE_SEGMENT = /\.[A-Za-z0-9_-]+\./;
+const JWT_PATTERN = /\beyJ[A-Za-z0-9_-]{8,4096}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+/g;
 
 /**
  * Strip known secret shapes (bearer tokens, sensitive query params, session
@@ -149,7 +146,7 @@ export function redactSecrets(value: string): string {
   for (const [pattern, replacement] of TOKEN_PATTERNS) {
     result = result.replace(pattern, replacement);
   }
-  return result;
+  return result.includes("eyJ") && JWT_MIDDLE_SEGMENT.test(result) ? result.replace(JWT_PATTERN, REDACTED) : result;
 }
 
 const PRINT_FORMAT = winston.format.printf(({ timestamp, level, label, message, ...rest }) => {

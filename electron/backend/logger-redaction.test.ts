@@ -219,10 +219,16 @@ describe("redaction cost on long input", () => {
   test.each([
     ["a run of letters", "a".repeat(100_000)],
     ["a run of JWT-like blocks", "eyJaaaaaaaa-".repeat(8_334)],
+    ["JWT-like blocks between filenames", `one.ts ${"eyJaaaaaaaa-".repeat(8_334)} two.ts`],
   ])("stays fast on %s", (_name, input) => {
     const started = performance.now();
     expect(redact(input)).toBe(input);
     expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  test("redacts every complete token alongside unrelated prefixes and dotted text", () => {
+    const token = "eyJabcdefgh.abcdefgh.z";
+    expect(redact(`one.ts eyJabc ${token} ${token} two.ts`)).toBe("one.ts eyJabc [REDACTED] [REDACTED] two.ts");
   });
 
   test("still redacts URL credentials after a long scheme-like run and a JWT with a large payload", () => {
