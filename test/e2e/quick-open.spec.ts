@@ -526,11 +526,14 @@ for (const width of [390, 1280]) {
         await page.setViewportSize({ width, height: 844 });
         await openApp(page, mock);
         const trigger = page.getByRole("button", { name: "Search files, sessions and issues", exact: true });
-        await expect(trigger).toBeVisible();
-        if (width === 390) await trigger.click();
-        else await openFilesWithKeyboard(page);
         const group = page.getByRole("group", { name: "Search in", exact: true });
         const file = page.getByRole("combobox", { name: "Find file" });
+        const sessions = page.getByRole("combobox", { name: "Search workspaces and tabs" });
+        await trigger.click();
+        if (width === 390) {
+          await expect(sessions).toBeFocused();
+          await group.getByRole("button", { name: "Files" }).click();
+        }
         await expect(file).toBeFocused();
         await expect(group.getByRole("button")).toHaveText(["Sessions", "Files", "Jira", "GitHub", "GitLab", "Gitea"]);
         await file.fill("internal-only.ts");
@@ -544,7 +547,6 @@ for (const width of [390, 1280]) {
         };
         await group.getByRole("button", { name: "Sessions" }).click();
         await expect.poll(() => actions).toEqual(["start", "cancel"]);
-        const sessions = page.getByRole("combobox", { name: "Search workspaces and tabs" });
         await expect(sessions).toBeFocused();
         await expectSamePlace(".navigator");
         await page.screenshot({ path: testInfo.outputPath("sessions.png") });
@@ -607,7 +609,7 @@ for (const width of [390, 1280]) {
         await file.press("Escape");
         await expect(group).toBeHidden();
         await trigger.click();
-        await expect(file).toBeFocused();
+        await expect(width === 390 ? sessions : file).toBeFocused();
         await group.getByRole("button", { name: "GitHub" }).click();
         await github.press("Escape");
         await expect(group).toBeHidden();
@@ -778,6 +780,11 @@ test.describe("Mobile search with the keyboard open", () => {
         );
         await openApp(page, mock);
         await page.getByRole("button", { name: "Search files, sessions and issues", exact: true }).tap();
+        const navigator = page.getByRole("dialog", { name: "Session navigator" });
+        await expect(navigator.getByRole("combobox")).toBeFocused();
+        await expect(navigator.getByRole("button", { name: "Sessions", pressed: true })).toBeVisible();
+        await expect(navigator.getByRole("option", { name: /Claude Code/ }).first()).toBeVisible();
+        await navigator.getByRole("button", { name: "Files", exact: true }).tap();
         const input = page.getByRole("combobox", { name: "Find file" });
         const dialog = page.getByRole("dialog", { name: "Find file in project" });
         await expect(dialog).toHaveCSS("top", "8px");

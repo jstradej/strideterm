@@ -326,7 +326,7 @@ Choose **Recently viewed** to see up to ten open tabs in the order you last visi
 
 To switch back, press **Ctrl twice**, then **←** with the search field empty, or click **Previous**. Repeat to toggle between the two tabs, even across workspaces. This works when the previous tab is outside the current filter. Each window tracks its own recent tabs and clears them when you change profiles.
 
-Press **Shift+Tab** to move from Sessions to **Files** and then through connected issue trackers (Jira, GitHub, GitLab or Gitea). The search button in the project header opens Files directly. Workspaces without a project folder skip Files and open Sessions. Switching away from Files stops the scan. The file query stays private to the project and is never copied into an issue search.
+Press **Shift+Tab** to move from Sessions to **Files** and then through connected issue trackers (Jira, GitHub, GitLab or Gitea). On mobile, tap the magnifying glass in the project header to open **Sessions**. On desktop, the same button opens **Files** if the workspace has a project folder and **Sessions** otherwise. Switching away from Files stops the scan. The file query stays private to the project and is never copied into an issue search.
 
 **Sessions** searches the current profile by workspace, folder, branch, agent or tab title. Enter opens the selected session. Choose **Review task result** to [check completed work and integrate local worktree branches](docs/agent-task-runner.md#find-a-session-and-check-its-result).
 

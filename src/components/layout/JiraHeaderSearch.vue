@@ -18,7 +18,7 @@
       :aria-label="triggerLabel"
       :title="`${triggerLabel} (press Ctrl twice)`"
       aria-haspopup="dialog"
-      @click="quickOpen?.()"
+      @click="quickOpen?.(isMobile ? 'sessions' : undefined)"
     >
       <Search :size="14" aria-hidden="true" /> <span v-if="!isMobile">{{ triggerLabel }}…</span>
     </button>
