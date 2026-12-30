@@ -366,13 +366,21 @@ export function useAgentHookSettings(api: any, enabled = true) {
       testMethod: "testCopilotHook",
       configureLabel: "Configure GitHub Copilot",
       configureTitle:
-        "Install strIDEterm hook entries into ~/.copilot/config.json. Registers sessionEnd and userPromptSubmitted events (mapped to Claude-compatible argv for the shared dispatcher). Preserves your existing Copilot settings.",
+        "Install strIDEterm hook entries into ~/.copilot/config.json. Registers agentStop, sessionEnd and userPromptSubmitted events (mapped to Claude-compatible argv for the shared dispatcher). Preserves your existing Copilot settings.",
       removeTitle:
         "Remove only strIDEterm's hook entries from ~/.copilot/config.json. Other Copilot config (model, MCP servers, user hooks) stays intact.",
       testTitle:
         "End-to-end probe through the shared notify.mjs. Confirms the Copilot hook → listener → dispatcher pipeline delivers events within 2 s.",
       configJson: `{
   "hooks": {
+    "agentStop": [
+      {
+        "type": "command",
+        "bash": "node \\"~/.strideterm/hooks/notify.mjs\\" Stop",
+        "powershell": "node \\"~/.strideterm/hooks/notify.mjs\\" Stop",
+        "timeoutSec": 5
+      }
+    ],
     "sessionEnd": [
       {
         "type": "command",

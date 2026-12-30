@@ -25,6 +25,7 @@ const log = getLogger("copilot-hook");
  *
  * Copilot's event names differ from Claude's, so we map them at install time:
  *   `userPromptSubmitted` → argv `UserPromptSubmit` (resets idle bookkeeping)
+ *   `agentStop`           → argv `Stop`             (turn finished)
  *   `sessionEnd`          → argv `Stop`             (fires onAgentIdle)
  * This keeps notify.mjs / dispatcher.js provider-neutral.
  *
@@ -38,10 +39,12 @@ const log = getLogger("copilot-hook");
  */
 
 // Copilot event → argv passed to notify.mjs (Claude-compatible alias).
-// `sessionEnd` is the task-runner signal; `userPromptSubmitted` resets idle.
+// `agentStop` ends each turn. `sessionEnd` stays mapped to `Stop` for one-shot runs and CLIs without
+// `agentStop`; a repeated `Stop` does not date a second completion. `userPromptSubmitted` resets idle.
 // preToolUse/postToolUse are intentionally skipped — they'd flood (same
 // rationale as Codex). sessionStart and errorOccurred have no consumer today.
 export const COPILOT_HOOK_MAP = Object.freeze({
+  agentStop: "Stop",
   sessionEnd: "Stop",
   userPromptSubmitted: "UserPromptSubmit",
 });

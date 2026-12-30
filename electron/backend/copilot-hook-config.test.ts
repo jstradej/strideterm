@@ -288,6 +288,9 @@ describe("detectCopilotHookStatus", () => {
   "model": "gpt-5.4",
   /* strIDEterm-managed hooks below */
   "hooks": {
+    "agentStop": [
+      { "type": "command", "bash": "node \\"/x/hooks/notify.mjs\\" Stop" },
+    ],
     "sessionEnd": [
       { "type": "command", "bash": "node \\"/x/hooks/notify.mjs\\" Stop", "powershell": "node \\"/x/hooks/notify.mjs\\" Stop", "timeoutSec": 5 }, // notify on stop
     ],
