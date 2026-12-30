@@ -715,6 +715,47 @@ describe("file roots follow the caller's profile", () => {
     }
   });
 
+  test("a paired phone can create one folder under an existing directory in its profile", async () => {
+    const { dir, homeRoot, workRoot } = await withRoots();
+    try {
+      const f = await startFixture();
+      const cookie = await f.mobileCookie();
+      const capabilities: string[] = [];
+      f.runtime.getMobileAttachmentContext = () => ({ device: { capabilities } });
+      const create = (rootPath: string, parentPath: string, name: string) =>
+        post(f, "/api/file/create-dir", cookie, { rootPath, parentPath, name });
+      expect((await create(homeRoot, "", "docs")).status).toBe(403);
+      capabilities.push("remote.webSession");
+      expect((await create(homeRoot, "", "docs")).status).toBe(200);
+      const nested = await create(homeRoot, "docs", "Nová složka");
+      expect(nested.status).toBe(200);
+      expect(await nested.json()).toMatchObject({ entry: { kind: "directory", relativePath: "docs/Nová složka" } });
+      expect(await fs.readdir(path.join(homeRoot, "docs", "Nová složka"))).toEqual([]);
+      expect((await create(homeRoot, "docs", "Nová složka")).status).toBe(409);
+      const attempts = f.called("recordMobileSessionAudit").map((call) => call.args[0]);
+      const detail = `op=create-dir root=${JSON.stringify(homeRoot)} path="docs" name="Nová složka"`;
+      for (const status of ["success", "failure"]) {
+        expect(attempts).toContainEqual(expect.objectContaining({ action: "session.file", status, detail }));
+      }
+      expect((await create(homeRoot, "", "note.txt")).status).toBe(409);
+      expect(await fs.readFile(path.join(homeRoot, "note.txt"), "utf8")).toBe("home note");
+      for (const name of ["", ".", "..", "a/b", "a\\b", "../work/other"]) {
+        expect((await create(homeRoot, "", name)).status, name).toBe(400);
+      }
+      expect((await create(homeRoot, "missing", "child")).ok).toBe(false);
+      expect((await create(workRoot, "", "other")).status).toBe(403);
+      expect((await create(homeRoot, "../work", "other")).ok).toBe(false);
+      const link = path.join(homeRoot, "link");
+      await fs.symlink(workRoot, link, "junction");
+      expect((await create(homeRoot, "link", "other")).ok).toBe(false);
+      expect((await create(link, "", "other")).ok).toBe(false);
+      expect(await fs.readdir(workRoot)).toEqual(["secret.txt"]);
+      expect((await fs.readdir(homeRoot)).sort()).toEqual(["docs", "link", "note.txt"]);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test("a mobile session cannot write or delete files at all, in its own profile either", async () => {
     const { dir, homeRoot } = await withRoots();
     try {

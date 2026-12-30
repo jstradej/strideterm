@@ -351,6 +351,43 @@ test.describe("Mobile editor keyboard", () => {
     await mock?.close();
   });
 
+  test("a phone can add a folder inside the directory selected in Files", async ({ page }) => {
+    await page.addInitScript(() => {
+      window.StridetermHost = { postMessage() {} };
+    });
+    const folder = (relativePath: string) => ({
+      name: relativePath.split("/").pop(),
+      relativePath,
+      kind: "directory",
+      isHidden: false,
+    });
+    const children: ReturnType<typeof folder>[] = [];
+    await page.route("**/api/file/list", (route) => {
+      const path = route.request().postDataJSON().relativePath;
+      return route.fulfill({ json: { path, entries: path === "" ? [folder("docs")] : children } });
+    });
+    await page.route("**/api/file/create-dir", (route) => {
+      const { parentPath, name } = route.request().postDataJSON();
+      const entry = folder(`${parentPath}/${name}`);
+      children.push(entry);
+      return route.fulfill({ json: { entry } });
+    });
+    await page.setViewportSize({ width: 375, height: 760 });
+    await openApp(page, mock);
+    await page.locator(".mobile-tab-picker__trigger").tap();
+    await page.locator(".mobile-tab-picker__item", { hasText: "Files" }).first().tap();
+    await page.getByRole("treeitem").filter({ hasText: "docs" }).tap();
+    await expect(page.getByRole("treeitem").first()).toHaveAttribute("aria-expanded", "true");
+    await page.getByRole("button", { name: "+ Folder", exact: true }).tap();
+    const dialog = page.getByRole("dialog", { name: "New Folder" });
+    await dialog.getByRole("textbox").fill("Nová složka");
+    await dialog.getByRole("button", { name: "Create", exact: true }).tap();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole("treeitem").filter({ hasText: "Nová složka" })).toBeVisible();
+    expect(children).toEqual([folder("docs/Nová složka")]);
+    assertNoErrors(page);
+  });
+
   test("Commander gives the file room before and after the mobile keyboard opens", async ({ page }) => {
     await openApp(page, mock);
     await page.locator('.tab[data-view-id="files:panel-files"]').click();

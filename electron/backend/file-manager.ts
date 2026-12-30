@@ -8,6 +8,7 @@ import { constants as fsConstants } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { fileChangedOnDiskMessage } from "../shared/file-conflict.js";
+import { ClientRequestError } from "./shared/client-request-error.js";
 import { FILE_DOWNLOAD_MAX_BYTES, type FileReadChunkResult } from "../shared/file-download.js";
 import { FILE_UPLOAD_CHUNK_BYTES, type FileUploadRequest, type FileUploadResult } from "../shared/file-upload.js";
 import {
@@ -670,8 +671,9 @@ function scheduleUploadCleanup(transferId: string, upload: PendingUpload): void 
   upload.timeout.unref();
 }
 
-async function beginUpload(request: Extract<FileUploadRequest, { action: "begin" }>): Promise<FileUploadResult> {
-  const { rootPath, parentPath, name, size } = request;
+// Both operations create a single entry in an existing folder. Check the real parent
+// against the profile's roots even when the caller supplied a symlink as rootPath.
+async function newChildPaths(rootPath: string, parentPath: string, name: string, kind: "file" | "folder") {
   if (
     !name ||
     name === "." ||
@@ -681,6 +683,7 @@ async function beginUpload(request: Extract<FileUploadRequest, { action: "begin"
     /[. ]$/.test(name) ||
     /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(name)
   ) {
+    if (kind === "folder") throw new ClientRequestError("Enter a single valid folder name.");
     throw new Error("Invalid upload file name.");
   }
   const logicalDir = safePath(rootPath, parentPath);
@@ -690,6 +693,12 @@ async function beginUpload(request: Extract<FileUploadRequest, { action: "begin"
   const target = path.join(directory, name);
   if (!(await isCanonicalPathAllowed(directory))) throw new Error("Symlink escape blocked");
   await assertRealPathInside(rootPath, target);
+  return { logicalTarget, directory, target };
+}
+
+async function beginUpload(request: Extract<FileUploadRequest, { action: "begin" }>): Promise<FileUploadResult> {
+  const { rootPath, parentPath, name, size } = request;
+  const { logicalTarget, directory, target } = await newChildPaths(rootPath, parentPath, name, "file");
   try {
     await fs.lstat(target);
     throw new Error("A file or folder with that name already exists.");
@@ -792,6 +801,20 @@ export async function createDirectory(rootPath: string, parentPath: string, name
   await assertRealPathInside(rootPath, absNew);
   await fs.mkdir(absNew, { recursive: true });
   return { entry: await statEntry(absNew, path.resolve(rootPath)) };
+}
+
+export async function createMobileDirectory(rootPath: string, parentPath: string, name: string): Promise<EntryResult> {
+  const { logicalTarget, target } = await newChildPaths(rootPath, parentPath, name, "folder");
+  try {
+    await fs.mkdir(target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+      throw new ClientRequestError("A file or folder with that name already exists.", 409);
+    }
+    throw error;
+  }
+  const entry = await statEntry(target, path.dirname(target));
+  return { entry: { ...entry, relativePath: toRelative(rootPath, logicalTarget) } };
 }
 
 export async function renameEntry(rootPath: string, relativePath: string, newName: string): Promise<EntryResult> {

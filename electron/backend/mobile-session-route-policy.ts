@@ -49,7 +49,6 @@ export const MOBILE_DENIED_ROUTES: ReadonlySet<string> = new Set([
   "/api/file/upload",
   "/api/file/write",
   "/api/file/create-file",
-  "/api/file/create-dir",
   "/api/file/rename",
   "/api/file/delete",
   "/api/file/git-ignore",
@@ -204,6 +203,8 @@ export const MOBILE_PROBE_ROUTES: ReadonlySet<string> = new Set([
 
 /** Routes that need an explicit paired-device grant in addition to profile scoping. */
 export const MOBILE_REQUIRED_CAPABILITIES: Readonly<Record<string, string>> = {
+  // Files can add one empty folder under the profile's workspace roots. File writes stay denied.
+  "/api/file/create-dir": "remote.webSession",
   "/api/jira/ensure-workspace": "remote.webSession",
   // Starts or types into an agent; the session they name is profile-guarded.
   "/api/agent-handoff/start": "remote.webSession",

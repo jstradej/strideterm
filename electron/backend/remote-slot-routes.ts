@@ -64,6 +64,7 @@ import {
   startReviewAgentPreparationSchema,
   reviewAgentPreparationStopSchema,
   fileSearchSchema,
+  fileCreateSchema,
   filePreviewSchema,
   quickFixCreateSchema,
   githubQuickFixCreateSchema,
@@ -889,8 +890,8 @@ export function createRemoteSlotRoutes(ctx: RemoteSlotRoutesCtx) {
     "/api/review-bridge/pull-request/sync": (body, windowId) => runtime.syncReviewBridgePullRequest(body, windowId),
     // File manager. Routed here so the call knows WHO is asking: the roots a path may
     // live under are narrowed to the caller's profile (see fileRoute), where the flat
-    // API_ROUTES table gave every bound session every workspace's roots. The writes are
-    // refused for a mobile session by the route gate before they get here.
+    // API_ROUTES table gave every bound session every workspace's roots. A phone may
+    // create one folder. The route gate refuses all other local file mutations.
     "/api/file/search": fileRoute("search", (body, viewer) =>
       fm.searchWorkspaceFiles("remote:" + viewer, validateIpc(fileSearchSchema, body, "/api/file/search")),
     ),
@@ -931,9 +932,16 @@ export function createRemoteSlotRoutes(ctx: RemoteSlotRoutesCtx) {
     "/api/file/create-file": fileRoute("create-file", (body) =>
       fm.createFile(body.rootPath as string, body.parentPath as string, body.name as string),
     ),
-    "/api/file/create-dir": fileRoute("create-dir", (body) =>
-      fm.createDirectory(body.rootPath as string, body.parentPath as string, body.name as string),
-    ),
+    "/api/file/create-dir": fileRoute("create-dir", async (body, viewer) => {
+      const request = fileCreateSchema.safeParse(body);
+      if (!request.success) throw new ClientRequestError("Choose a parent folder and enter a folder name.");
+      const { rootPath, parentPath, name } = request.data;
+      const sessionId = parseRemoteViewerId(viewer);
+      if (sessionId && activeSessions.get(sessionId)?.deviceId) {
+        return fm.createMobileDirectory(rootPath, parentPath, name);
+      }
+      return fm.createDirectory(rootPath, parentPath, name);
+    }),
     "/api/file/rename": fileRoute("rename", (body) =>
       fm.renameEntry(body.rootPath as string, body.relativePath as string, body.newName as string),
     ),
