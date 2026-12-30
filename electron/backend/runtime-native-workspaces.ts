@@ -6,7 +6,7 @@ import os from "node:os";
 import { NativeWorkspaceError, nativeWorkspaceFs } from "./native-workspace-errors.js";
 import { parseRemoteViewerId } from "./viewer-id.js";
 import { randomUUID } from "node:crypto";
-import { findWorkspace, markWorkspaceWorked } from "./runtime-utils.js";
+import { findWorkspace, markWorkspaceWorked, preserveWorkspaceTimestamps } from "./runtime-utils.js";
 import type { AppState } from "../shared/types/state.js";
 import { normalizeWorkspace } from "./default-state.js";
 import { insertWorkspace } from "./workspace-order.js";
@@ -404,7 +404,9 @@ export function createRuntimeNativeWorkspaces(ctx: RuntimeNativeWorkspacesCtx) {
             await store.mutate((draft: AppState) => {
               const index = draft.workspaces.findIndex((item) => item.id === workspaceId);
               if (index < 0) throw new Error("Scratchpad workspace disappeared");
-              draft.workspaces[index] = normalizeWorkspace(updatedWorkspace);
+              const normalized = normalizeWorkspace(updatedWorkspace);
+              preserveWorkspaceTimestamps(normalized, draft.workspaces.at(index));
+              draft.workspaces[index] = normalized;
               draft.scratchpads = (draft.scratchpads || []).filter((item) => item.workspaceId !== workspaceId);
             });
           } catch (error) {
@@ -430,7 +432,9 @@ export function createRuntimeNativeWorkspaces(ctx: RuntimeNativeWorkspacesCtx) {
           await store.mutate((draft: AppState) => {
             const index = draft.workspaces.findIndex((item) => item.id === workspaceId);
             if (index < 0) throw new Error("Scratchpad workspace disappeared");
-            draft.workspaces[index] = normalizeWorkspace({ ...workspace, name: options.name });
+            const normalized = normalizeWorkspace({ ...workspace, name: options.name });
+            preserveWorkspaceTimestamps(normalized, draft.workspaces.at(index));
+            draft.workspaces[index] = normalized;
             draft.scratchpads = (draft.scratchpads || []).filter((item) => item.workspaceId !== workspaceId);
           });
           record.name = options.name;

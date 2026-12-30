@@ -16,6 +16,7 @@ import { parseAgentCommand } from "../shared/agent-ssh.js";
 import path from "node:path";
 import { existsSync } from "node:fs";
 import { assertProfileExists } from "./runtime-context.js";
+import { preserveWorkspaceTimestamps } from "./runtime-utils.js";
 import { matchesPinnedPullRequest, getDefaultReviewRoot as getDefaultGitHubReviewRoot } from "./github-utils.js";
 import { createHash, randomUUID } from "node:crypto";
 import { normalizeWorkspace, createSessionId } from "./default-state.js";
@@ -597,7 +598,10 @@ export function createRuntimeReviewStart(ctx: RuntimeReviewStartCtx) {
           const index = draft.workspaces.findIndex((item) => item.id === workspace.id);
           if (index >= 0 && String(draft.workspaces[index].profileId || "default") !== profileId)
             throw new Error("The isolated review workspace belongs to another profile.");
-          if (index >= 0) draft.workspaces[index] = workspace;
+          if (index >= 0) {
+            preserveWorkspaceTimestamps(workspace, draft.workspaces.at(index));
+            draft.workspaces[index] = workspace;
+          }
           // Newest first: right under its parent inbox, like every other child the sidebar shows.
           else insertWorkspace(draft.workspaces, workspace, getViewerActiveWorkspaceId(windowId));
         });
