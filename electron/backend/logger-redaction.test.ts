@@ -220,10 +220,16 @@ describe("redaction cost on long input", () => {
     ["a run of letters", "a".repeat(100_000)],
     ["a run of JWT-like blocks", "eyJaaaaaaaa-".repeat(8_334)],
     ["JWT-like blocks between filenames", `one.ts ${"eyJaaaaaaaa-".repeat(8_334)} two.ts`],
+    ["JWT-like blocks after a dotted name", `foo.test.ts ${"eyJaaaaaaaa-".repeat(8_334)}`],
   ])("stays fast on %s", (_name, input) => {
     const started = performance.now();
     expect(redact(input)).toBe(input);
     expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  test("redacts a token glued to dotted text", () => {
+    const token = "eyJabcdefgh.abcdefgh.z";
+    expect(redact(`file.${token}.log x-${token}`)).toBe("file.[REDACTED].log x-[REDACTED]");
   });
 
   test("redacts every complete token alongside unrelated prefixes and dotted text", () => {

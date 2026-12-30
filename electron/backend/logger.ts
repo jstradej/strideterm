@@ -125,10 +125,24 @@ const TOKEN_PATTERNS: Array<[RegExp, string]> = [
 ];
 
 // Firebase ID and App Check tokens can occur anywhere in a log message, even without a field name.
-// Check for a segment between dots first. A long run of adjacent eyJ prefixes would
-// otherwise make the header match scan up to 4096 characters again at every word boundary.
-const JWT_MIDDLE_SEGMENT = /\.[A-Za-z0-9_-]+\./;
-const JWT_PATTERN = /\beyJ[A-Za-z0-9_-]{8,4096}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+/g;
+// Match whole runs of token characters and dots, starting only where a run starts, and look inside. A
+// pattern anchored on `eyJ` would rescan up to 4096 characters at every adjacent `eyJ` prefix.
+const TOKEN_RUN = /(?<![\w.-])[\w.-]+/g;
+const JWT_HEADER_START = /\beyJ/g;
+const JWT_HEADER_MIN = 11;
+const JWT_HEADER_MAX = 4099;
+
+function redactJwts(run: string): string {
+  const parts = run.split(".");
+  for (let i = 0; i + 2 < parts.length; i++) {
+    if (parts[i + 1].length < 8 || !parts[i + 2]) continue;
+    JWT_HEADER_START.lastIndex = Math.max(0, parts[i].length - JWT_HEADER_MAX);
+    const start = JWT_HEADER_START.exec(parts[i])?.index;
+    if (start === undefined || parts[i].length - start < JWT_HEADER_MIN) continue;
+    parts.splice(i, 3, parts[i].slice(0, start) + REDACTED);
+  }
+  return parts.join(".");
+}
 
 /**
  * Strip known secret shapes (bearer tokens, sensitive query params, session
@@ -146,7 +160,7 @@ export function redactSecrets(value: string): string {
   for (const [pattern, replacement] of TOKEN_PATTERNS) {
     result = result.replace(pattern, replacement);
   }
-  return result.includes("eyJ") && JWT_MIDDLE_SEGMENT.test(result) ? result.replace(JWT_PATTERN, REDACTED) : result;
+  return result.includes("eyJ") ? result.replace(TOKEN_RUN, redactJwts) : result;
 }
 
 const PRINT_FORMAT = winston.format.printf(({ timestamp, level, label, message, ...rest }) => {
