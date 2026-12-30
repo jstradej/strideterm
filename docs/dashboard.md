@@ -16,7 +16,7 @@ The page reads from top to bottom, with what matters most first:
 
 1. **Four numbers.** They are always in the same order.
 2. **Usage limits** of your agent accounts, side by side.
-3. **Continue**, your four most recently used workspaces.
+3. **Continue**, your four most recently used workspaces. **Agent done** with an age means an agent finished a turn there after you last did anything in the workspace.
 4. **Unmerged worktrees.**
 
 Select a number to see its details right below it. Select it again to close them. **Unmerged** jumps to the list at the bottom of the page.

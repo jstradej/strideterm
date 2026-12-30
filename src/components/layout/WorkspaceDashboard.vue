@@ -471,6 +471,7 @@ function continueCard(ws: WorkspaceState, at: number): DashboardRowCard {
       ...facts(
         { label: "Agent", value: workspaceStatusCues.value.get(ws.id)?.label },
         { label: "Last worked", value: when(at) },
+        { label: "Agent finished", value: when(ws.lastAgentFinishedAt) },
       ),
     ],
     list: commitList(unmerged.result.value?.rows.find((row) => row.workspaceId === ws.id && row.latestCommits)),
@@ -491,7 +492,11 @@ const recent = computed((): DashboardRow[] =>
         id: ws.id,
         title: ws.name,
         detail,
-        chips: checks ? [{ ...CHECK_CHIPS[checks] }] : [],
+        chips: [
+          // Only news: the agent finished after you last did anything here.
+          ...(toMs(ws.lastAgentFinishedAt) > at ? [{ text: `Agent done ${age(toMs(ws.lastAgentFinishedAt))}` }] : []),
+          ...(checks ? [{ ...CHECK_CHIPS[checks] }] : []),
+        ],
         card: () => continueCard(ws, at),
         cue: workspaceStatusCues.value.get(ws.id) ?? null,
         age: age(at),

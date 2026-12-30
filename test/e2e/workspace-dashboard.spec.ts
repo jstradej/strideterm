@@ -31,6 +31,8 @@ test.beforeAll(async () => {
       payload.appState.workspaces.forEach((workspace: { lastWorkedAt?: string }, index: number) => {
         workspace.lastWorkedAt = new Date(now - (index + 1) * 300000).toISOString();
       });
+      // So the layout checks below include the "Agent done" chip.
+      payload.appState.workspaces[0].lastAgentFinishedAt = new Date(now - 60000).toISOString();
       const task = loadFixture("activity-forest").appState.workspaces.at(-1);
       task.task.startedAt = new Date(now - 7500000).toISOString();
       task.name = "Review the mobile layout and narrow split pane";
@@ -461,6 +463,26 @@ test("an alert that arrives later changes the number and opens nothing", async (
     // The server waits for the page's sockets, so the page goes first.
     await page.close();
     await server.close();
+  }
+});
+
+test("Continue says when an agent finished after your last work", async ({ page }) => {
+  const mockWithAgent = await startMockServer({
+    fixture: "multi-workspace",
+    patchState(payload) {
+      const [first, second] = payload.appState.workspaces;
+      const ago = (minutes: number) => new Date(Date.now() - minutes * 60000).toISOString();
+      Object.assign(first, { lastWorkedAt: ago(30), lastAgentFinishedAt: ago(10) });
+      Object.assign(second, { lastWorkedAt: ago(10), lastAgentFinishedAt: ago(30) });
+    },
+  });
+  try {
+    await start(page, 1440, 900, mockWithAgent);
+    await showDashboard(page);
+    await expect(region(page, "Continue").getByText(/Agent done/)).toHaveCount(1);
+  } finally {
+    await page.close();
+    await mockWithAgent.close();
   }
 });
 
