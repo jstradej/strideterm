@@ -413,6 +413,7 @@ export function createRuntimeModules(ctx: RuntimeModulesCtx) {
   const { resolveProfileDisplayName, raiseAlert } = attentionActions;
   const agentHooks = createRuntimeAgentHooks({
     getState,
+    store,
     getNotificationConfig,
     shared,
     conversationHistory,

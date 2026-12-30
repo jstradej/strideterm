@@ -6,7 +6,12 @@ import {
 } from "./issue-development-files.js";
 import type { GitLabManager } from "./gitlab-manager.js";
 import { randomUUID } from "node:crypto";
-import { markWorkspaceWorked, scopedDevelopmentConnection, type AcceptedQuickFixContext } from "./runtime-utils.js";
+import {
+  markWorkspaceWorked,
+  preserveWorkspaceTimestamps,
+  scopedDevelopmentConnection,
+  type AcceptedQuickFixContext,
+} from "./runtime-utils.js";
 import { normalizeWorkspace } from "./default-state.js";
 import { holdAgentTabs } from "../shared/jira-development.js";
 import { carryOverPrePrBaseline } from "../shared/review-source-identity.js";
@@ -563,9 +568,7 @@ export function createGitLabHandlers(ctx: GitLabHandlerCtx) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const index = draft.workspaces.findIndex((ws: any) => ws.id === normalized.id);
         if (index >= 0) {
-          // Re-opening an existing review workspace is navigation, not work, and must not erase its stamp.
-          const priorWorkedAt = draft.workspaces[index]?.lastWorkedAt;
-          if (priorWorkedAt) normalized.lastWorkedAt = priorWorkedAt;
+          preserveWorkspaceTimestamps(normalized, draft.workspaces.at(index));
           draft.workspaces[index] = normalized;
         } else {
           insertWorkspace(draft.workspaces, normalized, getViewerActiveWorkspaceId(windowId));

@@ -39,7 +39,7 @@ interface AttentionSession {
   agentLike?: boolean;
   hasUserInput?: boolean;
   activity?: string;
-  lastCommandFinishedAt?: number;
+  lastExitCode?: number | null;
 }
 
 // Task snapshots can hold epoch milliseconds even though persisted tasks
@@ -58,7 +58,7 @@ function finishMillis(value: unknown): number {
 
 interface AttentionSummary {
   count?: number;
-  latestAt?: string;
+  latestAt?: string | null;
 }
 
 interface PullRequestSummary {
@@ -92,21 +92,19 @@ export function projectMobileWorkspaces(
   const gitWorkspaces = runtimePayload.git?.workspaces ?? {};
   const taskRunner = runtimePayload.taskRunner ?? {};
   const attention = runtimePayload.attention;
-  const attentionActivity = new Map<string, { runningCount: number; doneCount: number; finishedAt: number }>();
+  const attentionActivity = new Map<string, { runningCount: number; doneCount: number }>();
   for (const session of Object.values(attention?.sessions ?? {})) {
     if (
       !session.workspaceId ||
       !session.agentLike ||
       !session.hasUserInput ||
+      (session.activity === "done" && (session.lastExitCode ?? 0) !== 0) ||
       (session.activity !== "running" && session.activity !== "done")
     )
       continue;
-    const counts = attentionActivity.get(session.workspaceId) ?? { runningCount: 0, doneCount: 0, finishedAt: 0 };
+    const counts = attentionActivity.get(session.workspaceId) ?? { runningCount: 0, doneCount: 0 };
     if (session.activity === "running") counts.runningCount++;
-    else {
-      counts.doneCount++;
-      counts.finishedAt = Math.max(counts.finishedAt, finishMillis(session.lastCommandFinishedAt));
-    }
+    else counts.doneCount++;
     attentionActivity.set(session.workspaceId, counts);
   }
   const tree = buildWorkspaceTree(workspaces);
@@ -134,11 +132,14 @@ export function projectMobileWorkspaces(
     const agentRunningCount = agentActivity?.runningCount ?? 0;
     const agentDoneCount = agentActivity?.doneCount ?? 0;
     const taskState = liveTask?.state || task?.state;
-    const taskFinish =
-      workspace.kind === "task" && (taskState === "completed" || taskState === "done")
-        ? finishMillis(liveTask?.finishedAt === undefined ? task?.finishedAt : liveTask.finishedAt)
-        : 0;
-    const lastFinishedAt = Math.max(taskFinish, agentActivity?.finishedAt ?? 0);
+    // Shell redraws can flash "done" without completing a turn, and a worker finishing a round
+    // does not complete its task. Only the owning lifecycle can date a completion.
+    const lastFinishedAt =
+      workspace.kind !== "task"
+        ? finishMillis(workspace.lastAgentFinishedAt)
+        : taskState === "completed" || taskState === "done"
+          ? finishMillis(liveTask?.finishedAt === undefined ? task?.finishedAt : liveTask.finishedAt)
+          : 0;
     const agentActivityState = agentRunningCount > 0 ? "running" : agentDoneCount > 0 ? "done" : undefined;
     const review = workspace.review;
     const reviewProvider = review?.provider;

@@ -570,6 +570,9 @@ export interface Transport extends Partial<
   onSshTestState?: (handler: Handler<SshTestStatePayload>) => void;
   /** Native mobile host directory picker. Absent in ordinary browser tabs. */
   browseDirectory?: (initialPath?: string) => Promise<unknown>;
+  /** Android Back may dismiss a dashboard that covers the current workspace. */
+  reportDashboardOpen?: (_open: boolean) => void;
+  setDashboardBackHandler?: (_handler: (() => void) | null) => void;
   browseFile?: (options?: {
     defaultPath?: string;
     filters?: Array<{ name: string; extensions: string[] }>;

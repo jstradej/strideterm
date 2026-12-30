@@ -1,4 +1,4 @@
-import { findWorkspace, markWorkspaceWorked } from "./runtime-utils.js";
+import { findWorkspace, markWorkspaceWorked, preserveWorkspaceTimestamps } from "./runtime-utils.js";
 import { COMPANION_ROLE_DISPLAY_NAMES } from "./agent-task-runner.js";
 import { formatWorkspaceDisplayName } from "../shared/workspace-display.js";
 import { parseRemoteViewerId } from "./viewer-id.js";
@@ -198,6 +198,7 @@ export function createRuntimeWorkspaceSave(ctx: RuntimeWorkspaceSaveCtx) {
           if (mobileCreation) assertMobileWorkspaceProfile(draft, mobileCreation.profileId, windowId);
           const normalized = normalizeWorkspace(workspace);
           const storedWorkspace = draft.workspaces.find((item) => item.id === normalized.id);
+          preserveWorkspaceTimestamps(normalized, storedWorkspace);
           if (mobileCreation && (storedWorkspace || normalized.profileId !== mobileCreation.profileId)) {
             throw new NativeWorkspaceError("workspace-changed");
           }
@@ -353,15 +354,6 @@ export function createRuntimeWorkspaceSave(ctx: RuntimeWorkspaceSaveCtx) {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           const index = draft.workspaces.findIndex((item: any) => item.id === normalized.id);
           if (index >= 0) {
-            // Editing a workspace is not work — and `lastWorkedAt` is a
-            // BACKEND-OWNED field on an existing workspace, so the incoming
-            // value is discarded entirely rather than merely used as a fallback.
-            // A long-open editor round-trips whatever stamp it loaded, and an
-            // older-but-truthy value used to overwrite newer work (V3 review,
-            // §4 P2). No client has a legitimate reason to move this timestamp.
-            const priorWorkedAt = draft.workspaces[index]?.lastWorkedAt;
-            if (priorWorkedAt) normalized.lastWorkedAt = priorWorkedAt;
-            else delete normalized.lastWorkedAt;
             // The target and source repositories and the baseline are runtime-owned facts
             // about the checkout. A stale or hostile client copy must not rewind the
             // baseline or point the review's fetches and pushes at another repository.

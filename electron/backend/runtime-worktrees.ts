@@ -277,6 +277,12 @@ export function createRuntimeWorktrees(ctx: RuntimeWorktreesCtx) {
           if ((Date.parse(workspace.lastWorkedAt || "") || 0) > (Date.parse(canonical.lastWorkedAt || "") || 0)) {
             canonical.lastWorkedAt = workspace.lastWorkedAt;
           }
+          if (
+            (Date.parse(workspace.lastAgentFinishedAt || "") || 0) >
+            (Date.parse(canonical.lastAgentFinishedAt || "") || 0)
+          ) {
+            canonical.lastAgentFinishedAt = workspace.lastAgentFinishedAt;
+          }
           const panelSignature = (panel: WorkspaceState["panels"][number]) => JSON.stringify({ ...panel, id: "" });
           const panelIds = new Set(canonical.panels.map((panel) => panel.id));
           const panelBySignature = new Map(canonical.panels.map((panel) => [panelSignature(panel), panel]));

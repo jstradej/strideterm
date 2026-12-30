@@ -10,22 +10,34 @@
     <div ref="inner" class="dashboard__inner">
       <div ref="top" class="dashboard__top">
         <header>
+          <button
+            v-if="store.dashboardReturnWorkspace"
+            type="button"
+            class="dashboard__back"
+            :aria-label="`Back to ${store.dashboardReturnWorkspace.name}`"
+            @click="store.dashboardOpen = false"
+          >
+            <ArrowLeft :size="22" aria-hidden="true" />
+          </button>
+          <div class="identity">
+            <h1 id="dashboard-title">Dashboard</h1>
+            <p>
+              <span class="profile" :title="store.activeProfile.name">
+                <i :style="{ background: store.activeProfile.color || 'var(--accent)' }"></i
+                >{{ store.activeProfile.name
+                }}<span v-if="store.dashboardReturnWorkspace" class="dashboard__target">
+                  · {{ store.dashboardReturnWorkspace.name }}</span
+                >
+              </span>
+              <span class="description">What needs you, what runs and what is not merged yet.</span>
+            </p>
+          </div>
           <button type="button" class="mobile-hamburger" title="Open the sidebar" @click="emit('open-sidebar')">
             ☰
             <span class="mobile-hamburger__badge" :class="{ 'mobile-hamburger__badge--visible': inboxCount > 0 }">{{
               inboxCount || ""
             }}</span>
           </button>
-          <div class="identity">
-            <h1 id="dashboard-title">Dashboard</h1>
-            <p>
-              <span class="profile" :title="store.activeProfile.name"
-                ><i :style="{ background: store.activeProfile.color || 'var(--accent)' }"></i
-                >{{ store.activeProfile.name }}</span
-              >
-              <span class="description">What needs you, what runs and what is not merged yet.</span>
-            </p>
-          </div>
           <button type="button" class="customize" aria-label="Customize dashboard" @click="customize">
             <SlidersHorizontal :size="18" aria-hidden="true" /><span>Customize</span>
           </button>
@@ -138,7 +150,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { Bot, CircleAlert, GitBranch, History, ListChecks, SlidersHorizontal } from "@lucide/vue";
+import { ArrowLeft, Bot, CircleAlert, GitBranch, History, ListChecks, SlidersHorizontal } from "@lucide/vue";
 import { useAppStore } from "../../stores/app.js";
 import { useNotificationStore, type NotificationInboxSession } from "../../stores/notifications.js";
 import { useNotificationInbox } from "../../composables/useNotificationInbox.js";
@@ -701,6 +713,10 @@ header {
 header .mobile-hamburger {
   margin: 0;
 }
+.dashboard__back,
+.dashboard__target {
+  display: none;
+}
 .identity {
   min-width: 0;
   flex: 1;
@@ -878,9 +894,41 @@ h1 {
     height: auto;
   }
 }
-@media (max-width: 520px) {
-  .customize span,
+@media (max-width: 768px), (max-height: 500px), (pointer: coarse) {
+  .dashboard__back {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+  }
+  .dashboard__target {
+    display: inline;
+  }
+  header .mobile-hamburger__badge {
+    top: -2px;
+    right: -2px;
+  }
+  header {
+    padding-block: 4px;
+    gap: 6px;
+  }
   .description {
+    display: none;
+  }
+  .dashboard__top {
+    padding-bottom: 4px;
+  }
+  .board {
+    padding-top: 8px;
+  }
+}
+@media (max-width: 520px) {
+  h1 {
+    font-size: 19px;
+  }
+  .customize span {
     display: none;
   }
   .tile__value {
@@ -901,6 +949,10 @@ h1 {
 </style>
 
 <style>
+/* The app places its WebView below the status bar. Standalone browsers still need the top inset. */
+html.native-keyboard-viewport .dashboard__top {
+  padding-top: 0;
+}
 /* Electron draws its window buttons over the page: caption buttons top right on Windows and Linux, and on
    macOS the traffic lights reach past a collapsed sidebar. */
 body.platform-win32 .dashboard header,

@@ -6,6 +6,7 @@ The dashboard shows what is going on in the current profile on one page. It open
 
 - Select **Dashboard** in the sidebar, or press **Ctrl+Shift+H** (**Cmd+Shift+H** on macOS).
 - To go back, click any workspace or tab in the sidebar, or press the shortcut again. **Ctrl/Cmd+W** also returns.
+- On a phone, tap the back arrow next to **Dashboard** to return to the workspace named below the heading. Your tab and unsent text stay in place. In the Android app, you can also use system Back with a compatible desktop.
 
 When you come back, the page is at the same scroll position and the same details and lists are open.
 

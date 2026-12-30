@@ -163,6 +163,88 @@ const setTheme = (page: Page, light: boolean) =>
 test.describe("phone and tablet", () => {
   test.use({ hasTouch: true, isMobile: true });
 
+  test("peeking from a WebView preserves the terminal, draft and native top inset", async ({ page }) => {
+    await page.addInitScript(() => {
+      window.StridetermViewport = { postMessage() {} };
+    });
+    await start(page, 390, 760, quiet);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { top: 44 } });
+    const picker = page.locator(".mobile-tab-picker__trigger");
+    await picker.click();
+    await page.locator(".mobile-tab-picker__item", { hasText: "Claude Code" }).click();
+    await expect(picker).toContainText("Claude Code");
+    const view = await picker.getAttribute("data-view-id");
+    const draft = page.locator(".mobile-input-bar__input");
+    await draft.fill("unfinished prompt");
+    await showDashboard(page);
+    const header = dashboard(page).locator("header");
+    await expect(header).toContainText("Frontend App");
+    expect((await header.boundingBox())!.y).toBeLessThan(5);
+    const back = header.getByRole("button", { name: "Back to Frontend App" });
+    await back.click();
+    await expect(dashboard(page)).toHaveCount(0);
+    await expect(picker).toHaveAttribute("data-view-id", view!);
+    await expect(draft).toHaveValue("unfinished prompt");
+    assertNoErrors(page);
+  });
+
+  test("a standalone mobile browser keeps the notch inset", async ({ page }) => {
+    await start(page, 390, 760, quiet);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { top: 44 } });
+    await showDashboard(page);
+    await expect(dashboard(page).locator(".dashboard__top")).toHaveCSS("padding-top", "44px");
+    assertNoErrors(page);
+  });
+
+  test("Android Back dismisses the drawer and Settings before returning to the active tab", async ({ page }) => {
+    await page.addInitScript(() => {
+      window.StridetermHost = {
+        postMessage(raw) {
+          const message = JSON.parse(raw);
+          if (message.type === "dashboard-back-state") {
+            document.documentElement.dataset.dashboardOpen = String(message.open);
+          }
+        },
+      };
+    });
+    await start(page, 390, 760, quiet);
+    const request = (method: "enableDashboardBack" | "dismissDashboard") =>
+      page.evaluate((name) => {
+        const host = window as unknown as {
+          __stridetermRemote: {
+            enableDashboardBack(_challenge: string): boolean;
+            dismissDashboard(_challenge: string): boolean;
+          };
+        };
+        const bridge = host.__stridetermRemote;
+        const challenge = "x".repeat(22);
+        return name === "enableDashboardBack"
+          ? bridge.enableDashboardBack(challenge)
+          : bridge.dismissDashboard(challenge);
+      }, method);
+    expect(await request("enableDashboardBack")).toBe(true);
+    await showDashboard(page);
+    await expect(page.locator("html")).toHaveAttribute("data-dashboard-open", "true");
+    await openSidebarIfDrawer(page);
+    await expect(page.locator(".sidebar")).toHaveClass(/sidebar--open/);
+    expect(await request("dismissDashboard")).toBe(true);
+    await expect(page.locator(".sidebar")).not.toHaveClass(/sidebar--open/);
+    await expect(dashboard(page)).toBeVisible();
+    await dashboard(page).getByRole("button", { name: "Customize dashboard" }).click();
+    const settings = page.getByRole("region", { name: "Settings", exact: true });
+    await expect(settings).toBeVisible();
+    expect(await request("dismissDashboard")).toBe(true);
+    await expect(settings).toBeHidden();
+    await expect(dashboard(page)).toBeVisible();
+    expect(await request("dismissDashboard")).toBe(true);
+    await expect(page.locator("html")).toHaveAttribute("data-dashboard-open", "false");
+    await expect(page.locator(".workspace-main")).toBeVisible();
+    expect(await request("dismissDashboard")).toBe(false);
+    assertNoErrors(page);
+  });
+
   test("every size keeps reachable, unclipped controls", async ({ page }, testInfo) => {
     await start(page, 390, 844);
     await showDashboard(page);

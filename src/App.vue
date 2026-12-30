@@ -1356,6 +1356,45 @@ onErrorCaptured((err, instance: ComponentPublicInstance | null, info) => {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const hostKeyWarning = computed(() => sshStore.hostKeyWarning as any);
 
+if (api?.reportDashboardOpen && api.setDashboardBackHandler) {
+  const canReturnToWorkspace = computed(() => store.dashboardOpen && !!store.dashboardReturnWorkspace);
+  watch(canReturnToWorkspace, (open) => api.reportDashboardOpen?.(open), { immediate: true, flush: "sync" });
+  onMounted(() =>
+    api.setDashboardBackHandler?.(() => {
+      if (!canReturnToWorkspace.value) return;
+      const dialog = Array.from(document.querySelectorAll<HTMLDialogElement>("dialog[open]")).at(-1);
+      if (dialog) {
+        if (typeof dialog.requestClose === "function") dialog.requestClose();
+        else if (dialog.dispatchEvent(new Event("cancel", { cancelable: true }))) dialog.close();
+        return;
+      }
+      if (store.contextMenu) return store.hideContextMenu();
+      if (store.layoutPickerAnchor) return store.hideLayoutPicker();
+      if (sessionNavigator.value) {
+        void closeSessionNavigator();
+        return;
+      }
+      const overlay = document.querySelector(
+        '.ssh-auth-prompt, .ssh-host-key-warning, .jira-header-search__panel[role="dialog"]',
+      );
+      if (overlay || store.overlay || document.querySelector(".dashboard-hover-card")) {
+        // Target only the overlay or window-level handlers so a hidden terminal never receives Escape.
+        (overlay ?? document.body).dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+        );
+        return;
+      }
+      if (sidebarOpen.value) return closeSidebar();
+      if (notifStore.panelOpen && !notifStore.pinned) return notifStore.closePanel();
+      store.dashboardOpen = false;
+    }),
+  );
+  onUnmounted(() => {
+    api.setDashboardBackHandler?.(null);
+    api.reportDashboardOpen?.(false);
+  });
+}
+
 useGlobalEvents();
 const inboxCount = useAttentionSync(api as Transport);
 usePeerWindowAttention(inboxCount);

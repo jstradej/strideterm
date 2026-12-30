@@ -274,7 +274,7 @@ describe("terminal readiness as the phone sees it", () => {
     const page = openPage();
     // remote_webview_controller.dart: `if (_terminalReadyProtocol != 1)` → legacy behaviour.
     expect(page.posted.map((raw) => JSON.parse(raw)).filter((m) => m.type === "bridge-ready")).toEqual([
-      { type: "bridge-ready", terminalReadyProtocol: 1 },
+      expect.objectContaining({ type: "bridge-ready", terminalReadyProtocol: 1 }),
     ]);
   });
 

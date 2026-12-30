@@ -124,6 +124,15 @@ export function createRemoteTransport(
   }
 
   const mobileHost = readHost();
+  let dashboardBackChallenge: string | null = null;
+  let dashboardOpen = false;
+  let dashboardBackHandler: (() => void) | null = null;
+
+  function postDashboardBackState(): void {
+    if (dashboardBackChallenge) {
+      postHost({ type: "dashboard-back-state", challenge: dashboardBackChallenge, open: dashboardOpen });
+    }
+  }
 
   let lastPostedConnectionState = "";
   let connectionGeneration = 0;
@@ -1522,6 +1531,23 @@ export function createRemoteTransport(
         window.dispatchEvent(new CustomEvent("strideterm:host-visibility", { detail }));
         return detail.handled;
       },
+      enableDashboardBack: (challenge: unknown) => {
+        if (
+          typeof mobileHost?.postMessage !== "function" ||
+          typeof challenge !== "string" ||
+          !/^[\w-]{22}$/.test(challenge)
+        )
+          return false;
+        dashboardBackChallenge = challenge;
+        postDashboardBackState();
+        return true;
+      },
+      dismissDashboard: (challenge: unknown) => {
+        if (!dashboardBackChallenge || challenge !== dashboardBackChallenge || !dashboardOpen || !dashboardBackHandler)
+          return false;
+        dashboardBackHandler();
+        return true;
+      },
       suspend: suspendTransport,
       resume: resumeTransport,
       /** Whether the transport is currently asleep. Read by the host to decide resume vs. re-bootstrap. */
@@ -1541,7 +1567,7 @@ export function createRemoteTransport(
     // `onPageFinished` can precede this assignment (the one-time mobile bootstrap exchanges its
     // ticket before mounting). Tell the native host when this document's callable bridge actually
     // exists; it scopes the signal to its current navigation before selecting.
-    postHost({ type: "bridge-ready", terminalReadyProtocol: 1 });
+    postHost({ type: "bridge-ready", terminalReadyProtocol: 1, dashboardBack: true });
   }
 
   // --------------------------------------------------------------------
@@ -1628,7 +1654,7 @@ export function createRemoteTransport(
     window.addEventListener("focus", probeAfterResume);
   }
 
-  return createRemoteMethods({
+  const transport = createRemoteMethods({
     nativeShell,
     listeners,
     mobileHost,
@@ -1647,6 +1673,17 @@ export function createRemoteTransport(
     browseDirectory,
     send,
   });
+  if (typeof mobileHost?.postMessage === "function") {
+    transport.reportDashboardOpen = (open) => {
+      if (open === dashboardOpen) return;
+      dashboardOpen = open;
+      postDashboardBackState();
+    };
+    transport.setDashboardBackHandler = (handler) => {
+      dashboardBackHandler = handler;
+    };
+  }
+  return transport;
 }
 
 export function createPeerTransport(bridge: PeerBridge): Transport {

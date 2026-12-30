@@ -492,6 +492,10 @@ export function createRuntimeTerminalEvents(ctx: RuntimeTerminalEventsCtx) {
         signal.hookSessionId = undefined;
         signal.hookTurnId = undefined;
         signal.interruptedTurn = false;
+        // A late Stop must not finish the old turn or send its completion to the new process's inbox.
+        signal.hasUserInput = false;
+        signal.turnActive = false;
+        signal.pendingAgentFinish = false;
         signal.elicitation = undefined;
         signal.permissionPrompt = undefined;
         signal.subagentIds?.clear();
@@ -740,6 +744,7 @@ export function createRuntimeTerminalEvents(ctx: RuntimeTerminalEventsCtx) {
               lastLine,
             });
             signal.turnActive = false;
+            signal.pendingAgentFinish = false;
             signal.activeSubagents = 0;
             signal.subagentIds?.clear();
             signal.agentLike = false;

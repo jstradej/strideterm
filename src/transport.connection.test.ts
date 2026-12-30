@@ -843,7 +843,7 @@ describe("remote transport endpoint routing", () => {
     socket.close(1006, "secret reason must not cross the host boundary");
 
     expect(posted.map((message) => JSON.parse(message))).toEqual([
-      { type: "bridge-ready", terminalReadyProtocol: 1 },
+      { type: "bridge-ready", terminalReadyProtocol: 1, dashboardBack: true },
       { type: "connection-state", connected: true, reconnecting: false, connectionGeneration: 1 },
       {
         type: "connection-state",

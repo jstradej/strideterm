@@ -858,6 +858,8 @@ export interface WorkspaceState {
    * the recent section starts empty after an upgrade and fills with real work.
    */
   lastWorkedAt?: string;
+  /** Latest successful interactive agent turn in this workspace (ISO). Independent of user work and tab activity. */
+  lastAgentFinishedAt?: string;
 }
 
 // ------- SSH app state -------

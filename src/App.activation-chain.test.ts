@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import App from "./App.vue";
@@ -28,8 +28,8 @@ describe("App — the sidebar activate chain closes the mobile drawer", () => {
   });
 
   /** Any `api.onX(cb)` subscription App.vue makes during setup is a no-op. */
-  function stubApi(isRemote = false): AnyApi {
-    const base: AnyApi = { isRemote };
+  function stubApi(isRemote = false, methods: Record<string, unknown> = {}): AnyApi {
+    const base: AnyApi = { isRemote, ...methods };
     return new Proxy(base, {
       get(target, prop) {
         if (prop in target) return target[prop as keyof typeof target];
@@ -39,7 +39,7 @@ describe("App — the sidebar activate chain closes the mobile drawer", () => {
     });
   }
 
-  function mountApp(isRemote = false, attachTo?: Element) {
+  function mountApp(isRemote = false, attachTo?: Element, methods?: Record<string, unknown>) {
     const store = useAppStore();
     store.payload = {
       appState: {
@@ -57,7 +57,7 @@ describe("App — the sidebar activate chain closes the mobile drawer", () => {
     return mount(App, {
       attachTo,
       shallow: true,
-      global: { provide: { [apiKey as unknown as symbol]: stubApi(isRemote) } },
+      global: { provide: { [apiKey as unknown as symbol]: stubApi(isRemote, methods) } },
     });
   }
 
@@ -92,6 +92,47 @@ describe("App — the sidebar activate chain closes the mobile drawer", () => {
     await wrapper.vm.$nextTick();
 
     expect(wrapper.get("aside.sidebar").classes()).not.toContain("sidebar--open");
+  });
+
+  it("native Back closes overlays before returning to the viewer's workspace", async () => {
+    const reportDashboardOpen = vi.fn();
+    const setDashboardBackHandler = vi.fn<(_handler: (() => void) | null) => void>();
+    const wrapper = mountApp(true, undefined, { reportDashboardOpen, setDashboardBackHandler });
+    const store = useAppStore();
+    store.isRemoteTransport = true;
+    store.payload = {
+      ...store.payload!,
+      remoteClient: { profileId: "default", activeWorkspaceId: "ws-A" },
+    } as AnyApi;
+    store.dashboardOpen = true;
+    await wrapper.vm.$nextTick();
+    expect(reportDashboardOpen).toHaveBeenLastCalledWith(true);
+    const back = setDashboardBackHandler.mock.lastCall![0]!;
+
+    await wrapper.get("button.mobile-hamburger").trigger("click");
+    back();
+    await wrapper.vm.$nextTick();
+    expect(wrapper.get("aside.sidebar").classes()).not.toContain("sidebar--open");
+    expect(store.dashboardOpen).toBe(true);
+
+    const dialog = document.createElement("dialog");
+    dialog.open = true;
+    Object.defineProperty(dialog, "requestClose", { value: undefined });
+    const cancel = vi.fn((event: Event) => {
+      event.preventDefault();
+      dialog.remove();
+    });
+    dialog.addEventListener("cancel", cancel);
+    document.body.append(dialog);
+    back();
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(store.dashboardOpen).toBe(true);
+
+    back();
+    expect(store.dashboardOpen).toBe(false);
+    expect(store.myActiveWorkspaceId).toBe("ws-A");
+    expect(reportDashboardOpen).toHaveBeenLastCalledWith(false);
+    wrapper.unmount();
   });
 
   it("SidebarPanel is mounted with App's handler bound to its activate emit", () => {

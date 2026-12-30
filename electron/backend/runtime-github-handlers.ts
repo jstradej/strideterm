@@ -3,7 +3,7 @@ import type { createOperationRegistry } from "./operation-registry.js";
 import type { createGitHubApi } from "./github-api.js";
 import { GitHubHttpError } from "./github-http-error.js";
 import { createHash, randomUUID } from "node:crypto";
-import { markWorkspaceWorked } from "./runtime-utils.js";
+import { markWorkspaceWorked, preserveWorkspaceTimestamps } from "./runtime-utils.js";
 import { normalizeWorkspace } from "./default-state.js";
 import { type JiraDevelopmentAgent } from "../shared/jira-development.js";
 import type { GitHubIssueReads } from "./github-issue-reads.js";
@@ -649,10 +649,7 @@ export function createGitHubHandlers(ctx: GitHubHandlerCtx) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const index = draft.workspaces.findIndex((ws: any) => ws.id === normalized.id);
         if (index >= 0) {
-          // Re-opening an existing review workspace is navigation, not work,
-          // and must not erase the stamp the workspace already carries.
-          const priorWorkedAt = draft.workspaces[index]?.lastWorkedAt;
-          if (priorWorkedAt) normalized.lastWorkedAt = priorWorkedAt;
+          preserveWorkspaceTimestamps(normalized, draft.workspaces.at(index));
           draft.workspaces[index] = normalized;
         } else {
           insertWorkspace(draft.workspaces, normalized, getViewerActiveWorkspaceId(windowId));

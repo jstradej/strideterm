@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { findWorkspace, markWorkspaceWorked, type AcceptedQuickFixContext } from "./runtime-utils.js";
+import { markWorkspaceWorked, preserveWorkspaceTimestamps, type AcceptedQuickFixContext } from "./runtime-utils.js";
 import { normalizeWorkspace } from "./default-state.js";
 import { holdAgentTabs } from "../shared/jira-development.js";
 import { normalizeConnectionInput } from "./azure-devops-manager.js";
@@ -373,10 +373,7 @@ export function createAzureHandlers(ctx: AzureHandlerCtx) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const index = draft.workspaces.findIndex((entry: any) => entry.id === normalized.id);
         if (index >= 0) {
-          // Re-opening an existing review workspace is navigation, not work,
-          // and must not erase the stamp the workspace already carries.
-          const priorWorkedAt = draft.workspaces[index]?.lastWorkedAt;
-          if (priorWorkedAt) normalized.lastWorkedAt = priorWorkedAt;
+          preserveWorkspaceTimestamps(normalized, draft.workspaces.at(index));
           draft.workspaces[index] = normalized;
         } else {
           insertWorkspace(draft.workspaces, normalized, getViewerActiveWorkspaceId(windowId));

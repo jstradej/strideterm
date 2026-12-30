@@ -6,6 +6,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { AgentTaskRunner } from "./agent-task-runner.js";
 import { RemoteClientRegistry } from "./remote-client-registry.js";
 import { SessionManager } from "./session-manager.js";
+import { projectMobileWorkspaces } from "./mobile/mobile-workspace-projection.js";
 import {
   captureLogCalls,
   logCallCapture,
@@ -1429,6 +1430,60 @@ describe("session activityStartedAt — run-start stamp for elapsed", () => {
     }
   });
 
+  test("a successful agent turn survives idle, stale edits and restart without changing lastWorkedAt", async () => {
+    const fixture = await createFixture({ initialState: agentState() });
+    fixtures.push(fixture);
+    const [before] = fixture.store.getState().workspaces;
+    const hook = (event: string) => fixture.runtime.notifyAgentHook("backend:claude", "", event);
+    hook("UserPromptSubmit");
+    hook("Stop");
+    await fixture.store.flush();
+    const at = fixture.store.getState().workspaces[0].lastAgentFinishedAt;
+    expect(Date.parse(at ?? "")).toBeGreaterThan(0);
+    expect(fixture.store.getState().workspaces[0].lastWorkedAt).toBe(before.lastWorkedAt);
+    await fixture.runtime.saveWorkspace({ ...before, name: "Renamed", lastAgentFinishedAt: "2001-01-01T00:00:00Z" });
+    const restarted = await createFixture({ initialState: JSON.parse(JSON.stringify(fixture.store.getState())) });
+    fixtures.push(restarted);
+    const payload = restarted.runtime.getPayload();
+    expect(projectMobileWorkspaces(payload.appState.workspaces, { attention: payload.attention })[0]).toMatchObject({
+      name: "Renamed",
+      lastFinishedAt: at,
+    });
+  });
+
+  test("a stale editor, failed turn, interruption or late stop cannot manufacture a completion", async () => {
+    const fixture = await createFixture({ initialState: agentState() });
+    fixtures.push(fixture);
+    const [workspace] = fixture.store.getState().workspaces;
+    await fixture.runtime.saveWorkspace({ ...workspace, lastAgentFinishedAt: new Date().toISOString() });
+    for (const end of ["StopFailure", "Interrupt", "SessionEnd"]) {
+      fixture.runtime.notifyAgentHook("backend:claude", "", "UserPromptSubmit");
+      fixture.runtime.notifyAgentHook("backend:claude", "", end);
+      fixture.runtime.notifyAgentHook("backend:claude", "", "Stop");
+      await fixture.store.flush();
+      expect(fixture.store.getState().workspaces[0].lastAgentFinishedAt).toBeUndefined();
+    }
+  });
+
+  test("a replacement terminal cannot finish its predecessor's turn", async () => {
+    const fixture = await createFixture({ initialState: agentState() });
+    fixtures.push(fixture);
+    const sessionId = "backend:claude";
+    fixture.runtime.notifyAgentHook(sessionId, "", "UserPromptSubmit");
+    fixture.sessionManager.emit("terminal:spawned", { sessionId });
+    fixture.runtime.notifyAgentHook(sessionId, "", "Stop");
+    await fixture.store.flush();
+    expect(fixture.store.getState().workspaces[0].lastAgentFinishedAt).toBeUndefined();
+    const payload = fixture.runtime.getPayload();
+    const [row] = projectMobileWorkspaces(payload.appState.workspaces, { attention: payload.attention });
+    expect(row).not.toHaveProperty("agentActivityState");
+    expect(row.attentionCount ?? 0).toBe(0);
+    fixture.runtime.notifyAgentHook(sessionId, "", "UserPromptSubmit");
+    fixture.runtime.notifyAgentHook(sessionId, "", "Stop");
+    await fixture.store.flush();
+    expect(fixture.store.getState().workspaces[0].lastAgentFinishedAt).toBeDefined();
+  });
+
   test("running → done clears the start, and the fade to idle keeps it cleared", async () => {
     vi.useFakeTimers();
     try {
@@ -1441,12 +1496,23 @@ describe("session activityStartedAt — run-start stamp for elapsed", () => {
       fixture.runtime.notifyAgentHook("backend:claude", "", "Stop");
       expect(stampOf(fixture)?.activity).toBe("done");
       expect(stampOf(fixture)?.activityStartedAt).toBe(0);
+      const finishedAt = new Date().toISOString();
 
       // scheduleActivityFade writes signal.activity directly, outside
       // setSessionActivity — it has to clear the stamp itself.
       await vi.advanceTimersByTimeAsync(4000);
       expect(stampOf(fixture)?.activity).toBe("idle");
       expect(stampOf(fixture)?.activityStartedAt).toBe(0);
+      const payload = fixture.runtime.getPayload();
+      expect(
+        projectMobileWorkspaces(payload.appState.workspaces, { attention: payload.attention })[0].lastFinishedAt,
+      ).toBe(finishedAt);
+      // Neither a duplicate Stop nor a detached child represents another successful main turn.
+      fixture.runtime.notifyAgentHook("backend:claude", "", "Stop");
+      fixture.runtime.notifyAgentHook("backend:claude", "", "SubagentStart", { agent_id: "late" });
+      fixture.runtime.notifyAgentHook("backend:claude", "", "SubagentStop", { agent_id: "late" });
+      await fixture.store.flush();
+      expect(fixture.store.getState().workspaces[0].lastAgentFinishedAt).toBe(finishedAt);
     } finally {
       vi.useRealTimers();
     }
@@ -1465,9 +1531,14 @@ describe("session activityStartedAt — run-start stamp for elapsed", () => {
       fixture.runtime.notifyAgentHook("backend:claude", "", "Stop");
       expect(stampOf(fixture)?.activity).toBe("running");
       expect(stampOf(fixture)?.activityStartedAt).toBe(started);
+      await fixture.store.flush();
+      expect(fixture.store.getState().workspaces[0].lastAgentFinishedAt).toBeUndefined();
 
       // …then finishes, and the chip fades out.
+      vi.setSystemTime(new Date(Date.now() + 5000));
       fixture.runtime.notifyAgentHook("backend:claude", "", "SubagentStop");
+      await fixture.store.flush();
+      expect(fixture.store.getState().workspaces[0].lastAgentFinishedAt).toBe(new Date().toISOString());
       await vi.advanceTimersByTimeAsync(4000);
       expect(stampOf(fixture)?.activity).toBe("idle");
       expect(stampOf(fixture)?.activityStartedAt).toBe(0);

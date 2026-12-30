@@ -472,6 +472,12 @@ export const useAppStore = defineStore("app", () => {
     return result;
   });
 
+  // Both the Dashboard arrow and native Back reveal the mounted tab in this viewer,
+  // even when the workspace is missing from Continue.
+  const dashboardReturnWorkspace = computed(() =>
+    filteredWorkspaces.value.find((ws) => ws.id === myActiveWorkspaceId.value && ws.kind !== "group"),
+  );
+
   let _prevProfileKey = "";
   let _prevProfile: AnyApi = null;
   const activeProfile = computed(() => {
@@ -1771,6 +1777,7 @@ export const useAppStore = defineStore("app", () => {
     // Computed
     activeWorkspace,
     filteredWorkspaces,
+    dashboardReturnWorkspace,
     activeProfile,
     attentionSummary,
     otherProfileAttentionCount,

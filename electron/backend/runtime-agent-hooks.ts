@@ -46,6 +46,7 @@ export interface RuntimeAgentHooksLate {
 export interface RuntimeAgentHooksCtx {
   late: RuntimeAgentHooksLate;
   getState: () => AppState;
+  store: { mutate: (_update: (_draft: AppState) => void) => Promise<unknown> };
   getNotificationConfig: (state?: AppState) => NotificationSettings;
   shared: RuntimeSharedState;
   conversationHistory: Awaited<ReturnType<typeof createConversationHistory>>;
@@ -244,6 +245,7 @@ export function createRuntimeAgentHooks(ctx: RuntimeAgentHooksCtx) {
         signal.waitingRaised = false;
         signal.decisionSettled = false;
         signal.turnActive = false;
+        signal.pendingAgentFinish = false;
         signal.activeSubagents = 0;
         signal.subagentIds?.clear();
         signal.busy = false;
@@ -385,6 +387,7 @@ export function createRuntimeAgentHooks(ctx: RuntimeAgentHooksCtx) {
       clearRateLimitSuspicion(sessionId);
     if (abnormalEnd || quotaResumed) {
       late.cancelPromptTimer(signal);
+      signal.pendingAgentFinish = false;
       if (quotaResumed) {
         shared.lastRateLimitAlertAt.delete(sessionId);
         signal.interruptedTurn = false;
@@ -464,7 +467,23 @@ export function createRuntimeAgentHooks(ctx: RuntimeAgentHooksCtx) {
     // from the agent-activity dot, so the subagent counter must not touch them —
     // they also consume SubagentStop before this point, which would strand the
     // count. Interactive (non-task) agent sessions get the full treatment.
-    applyHookSideEffects(signal, hook, subtype, event?.payload, project?.kind === "task");
+    const finished = applyHookSideEffects(signal, hook, subtype, event?.payload, project?.kind === "task");
+    // Capture an actual turn boundary before visibility and notification cooldowns can suppress the alert.
+    // Shell marks and failed turns can also flash "done", so the tab chip alone is not a completion record.
+    if (finished && project && panel && project.kind !== "task" && signal.agentLike && signal.hasUserInput) {
+      const at = new Date(signal.lastCommandFinishedAt).toISOString();
+      ctx.store
+        .mutate((draft) => {
+          const current = draft.workspaces.find((ws) => ws.id === project.id);
+          if (current && current.profileId === project.profileId && current.kind !== "task") {
+            current.lastAgentFinishedAt = at;
+          }
+        })
+        .then(() => broadcastState())
+        .catch((error: unknown) => {
+          log.warn("Could not save agent completion", { workspaceId: project.id, err: (error as Error)?.message });
+        });
+    }
 
     if (!classification.userFacing) {
       log.trace("hook system-only — no user alert", { sessionId, hook, subtype });
@@ -669,7 +688,7 @@ export function createRuntimeAgentHooks(ctx: RuntimeAgentHooksCtx) {
   }
   /**
    * Side-effects applied to a session signal based on hook type.
-   * Runs whether the event is user-facing or system-only.
+   * Runs whether the event is user-facing or system-only. Returns true once the whole turn has finished.
    *
    * `isTaskWorkspace` gates the subagent-activity counter off for task
    * workspaces (they have their own state machine and consume SubagentStop
@@ -682,7 +701,7 @@ export function createRuntimeAgentHooks(ctx: RuntimeAgentHooksCtx) {
     subtype: string,
     payload?: Record<string, unknown>,
     isTaskWorkspace = false,
-  ) {
+  ): boolean | undefined {
     if (!signal) return;
     if (hook === "UserPromptSubmit") {
       // User started new work — prior idle state is stale.
@@ -697,6 +716,7 @@ export function createRuntimeAgentHooks(ctx: RuntimeAgentHooksCtx) {
       // when one of them reports back, so the identified ones stay counted.
       // Anonymous legacy starts can't be matched to a stop and are dropped.
       signal.turnActive = true;
+      signal.pendingAgentFinish = false;
       signal.activeSubagents = signal.subagentIds?.size || 0;
       // Any permission request from the previous turn is settled by now —
       // the user typed, so they saw (and answered) whatever dialog there was.
@@ -705,6 +725,7 @@ export function createRuntimeAgentHooks(ctx: RuntimeAgentHooksCtx) {
       setSessionActivity(signal, "running");
       log.trace("UserPromptSubmit: reset busy/waitingRaised", { sessionId: signal.sessionId });
     } else if (hook === "Stop") {
+      const completedTurn = !payload?.agent_id && (signal.turnActive || signal.pendingAgentFinish);
       // The turn is over, so a permission request that never produced a
       // permission_prompt is moot — drop it rather than let it decorate a
       // later, unrelated question. An uncommitted offer goes with it: outside
@@ -729,9 +750,12 @@ export function createRuntimeAgentHooks(ctx: RuntimeAgentHooksCtx) {
         signal.subagentIds?.clear();
       }
       if (!isTaskWorkspace && signal.activeSubagents > 0) {
+        signal.pendingAgentFinish = completedTurn;
         setSessionActivity(signal, "running");
       } else {
+        signal.pendingAgentFinish = false;
         setSessionActivity(signal, "done", { exitCode: 0 });
+        return completedTurn;
       }
     } else if (!isTaskWorkspace && hook === "SubagentStart") {
       const id = String(payload?.agent_id || "");
@@ -764,7 +788,10 @@ export function createRuntimeAgentHooks(ctx: RuntimeAgentHooksCtx) {
       if (!(id && signal.subagentIds?.delete(id)) && signal.activeSubagents <= (signal.subagentIds?.size || 0)) return;
       signal.activeSubagents = Math.max(0, (signal.activeSubagents || 0) - 1);
       if (signal.activeSubagents === 0 && !signal.turnActive) {
+        const completedTurn = signal.pendingAgentFinish;
+        signal.pendingAgentFinish = false;
         setSessionActivity(signal, "done", { exitCode: 0 });
+        return completedTurn;
       }
     }
     // Notification is informational only — leave chip state untouched; it

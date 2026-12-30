@@ -404,6 +404,14 @@ export function markWorkspaceWorked(
   if (workspace) workspace.lastWorkedAt = atIso;
 }
 
+/** A workspace editor or a reopened review can carry an older copy of these runtime-owned dates. */
+export function preserveWorkspaceTimestamps(target: WorkspaceState, stored?: WorkspaceState): void {
+  if (stored?.lastWorkedAt) target.lastWorkedAt = stored.lastWorkedAt;
+  else delete target.lastWorkedAt;
+  if (stored?.lastAgentFinishedAt) target.lastAgentFinishedAt = stored.lastAgentFinishedAt;
+  else delete target.lastAgentFinishedAt;
+}
+
 export function createAttentionContext(): {
   visibleSessionIds: Set<string>;
   recentlyVisibleUntil: Map<string, number>;
@@ -598,6 +606,7 @@ export function createSessionSignal(sessionId: string): {
   lastCommandFinishedAt: number;
   activeSubagents: number;
   turnActive: boolean;
+  pendingAgentFinish: boolean;
   pendingPermissions: PendingPermission[];
 } {
   return {
@@ -664,6 +673,8 @@ export function createSessionSignal(sessionId: string): {
     // Whether the agent is mid-turn (UserPromptSubmit seen, Stop not yet). Lets
     // a subagent finishing mid-turn avoid flashing a premature "done".
     turnActive: false,
+    // A successful main turn waiting for its last background agent to finish.
+    pendingAgentFinish: false,
     // Summaries of Claude Code `PermissionRequest`s seen on this session,
     // parked here so the `Notification:permission_prompt` that follows ~6 s
     // later can say WHAT is being approved. Matched back by Claude's own

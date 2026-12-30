@@ -30,6 +30,7 @@ describe("remote transport endpoint routing", () => {
     expect(postMessage.mock.calls.map(([message]) => JSON.parse(message))).toContainEqual({
       type: "bridge-ready",
       terminalReadyProtocol: 1,
+      dashboardBack: true,
     });
   });
 
@@ -319,6 +320,38 @@ describe("remote transport endpoint routing", () => {
     const bridge = (window as unknown as { __stridetermRemote: { setHostVisible(value: unknown): boolean } })
       .__stridetermRemote;
     expect(bridge.setHostVisible(false)).toBe(false);
+  });
+
+  it("reports Dashboard state only after the native host enables Back for this document", () => {
+    const postMessage = vi.fn();
+    const challenge = "a".repeat(22);
+    window.StridetermHost = { postMessage };
+    const transport = makeRemoteTransport();
+    const bridge = (
+      window as unknown as {
+        __stridetermRemote: {
+          enableDashboardBack(_value: unknown): boolean;
+          dismissDashboard(_value: unknown): boolean;
+        };
+      }
+    ).__stridetermRemote;
+    const dismiss = vi.fn(() => transport.reportDashboardOpen!(false));
+    transport.reportDashboardOpen!(true);
+    transport.setDashboardBackHandler!(dismiss);
+    postMessage.mockClear();
+    expect(bridge.dismissDashboard(challenge)).toBe(false);
+    expect(bridge.enableDashboardBack("invalid")).toBe(false);
+    expect(postMessage).not.toHaveBeenCalled();
+
+    expect(bridge.enableDashboardBack(challenge)).toBe(true);
+    expect(bridge.dismissDashboard("b".repeat(22))).toBe(false);
+    expect(bridge.dismissDashboard(challenge)).toBe(true);
+    expect(bridge.dismissDashboard(challenge)).toBe(false);
+    expect(dismiss).toHaveBeenCalledOnce();
+    expect(postMessage.mock.calls.map(([message]) => JSON.parse(message))).toEqual([
+      { type: "dashboard-back-state", challenge, open: true },
+      { type: "dashboard-back-state", challenge, open: false },
+    ]);
   });
 
   it("activateProfile calls /api/remote-client/profile/activate with profileId", async () => {

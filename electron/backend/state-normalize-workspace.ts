@@ -49,7 +49,7 @@ function defaultCwd(): string {
   return os.homedir();
 }
 
-/** Valid ISO timestamp string, or undefined — used to normalize `lastWorkedAt` without fabricating history. */
+/** Keep recorded workspace timestamps without fabricating history. */
 function normalizeIsoTimestamp(value: unknown): string | undefined {
   if (typeof value !== "string" || !value) return undefined;
   return Number.isNaN(Date.parse(value)) ? undefined : value;
@@ -848,7 +848,7 @@ export function normalizeWorkspace(workspace: any, index = 0): WorkspaceState {
           autoStartAfterCapture: workspace.task.autoStartAfterCapture || undefined,
         }
       : null,
-    // `lastWorkedAt` only — the legacy `lastUsedAt` is deliberately dropped
+    // The legacy `lastUsedAt` is deliberately dropped
     // here rather than migrated: it recorded mere navigation as well as work,
     // and the two cannot be told apart after the fact. Carrying it over would
     // show up to 24 hours of false "recently worked" entries after an upgrade
@@ -856,6 +856,9 @@ export function normalizeWorkspace(workspace: any, index = 0): WorkspaceState {
     // next state write, so it disappears on its own.
     ...(normalizeIsoTimestamp(workspace.lastWorkedAt)
       ? { lastWorkedAt: normalizeIsoTimestamp(workspace.lastWorkedAt) }
+      : {}),
+    ...(normalizeIsoTimestamp(workspace.lastAgentFinishedAt)
+      ? { lastAgentFinishedAt: normalizeIsoTimestamp(workspace.lastAgentFinishedAt) }
       : {}),
   };
 }

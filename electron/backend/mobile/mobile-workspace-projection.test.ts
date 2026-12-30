@@ -31,7 +31,28 @@ describe("mobile completion times", () => {
     }
   });
 
-  test("uses the last qualifying completion even while another session is running", () => {
+  const terminal = { ...workspace, kind: "terminal", task: null, lastAgentFinishedAt: at } as WorkspaceState;
+
+  test("persists the last success independently of a terminal's status, exit and restart", () => {
+    const session = { workspaceId: "job", agentLike: true, hasUserInput: true, lastCommandFinishedAt: ms + 1000 };
+    for (const previous of [
+      undefined,
+      { ...session, activity: "idle" },
+      { ...session, activity: "done", lastExitCode: 1 },
+    ]) {
+      const sessions = previous ? { previous } : undefined;
+      const [row] = projectMobileWorkspaces([terminal], { attention: { sessions } });
+      expect(row.lastFinishedAt).toBe(at);
+      expect(row).not.toHaveProperty("agentDoneCount");
+      expect(row).not.toHaveProperty("agentActivityState");
+      const [noHistory] = projectMobileWorkspaces([{ ...terminal, lastAgentFinishedAt: undefined, lastWorkedAt: at }], {
+        attention: { sessions },
+      });
+      expect(noHistory).not.toHaveProperty("lastFinishedAt");
+    }
+  });
+
+  test("a tab's command status cannot replace a confirmed completion or finish a task round", () => {
     const done = {
       workspaceId: "job",
       agentLike: true,
@@ -46,11 +67,17 @@ describe("mobile completion times", () => {
       running: { ...done, activity: "running", lastCommandFinishedAt: ms + 4000 },
       other: { ...done, workspaceId: "other", lastCommandFinishedAt: ms + 5000 },
     };
-    expect(projectMobileWorkspaces([workspace], { attention: { sessions } })[0]).toMatchObject({
+    expect(projectMobileWorkspaces([terminal], { attention: { sessions } })[0]).toMatchObject({
       agentActivityState: "running",
       agentDoneCount: 2,
-      lastFinishedAt: new Date(ms + 2000).toISOString(),
+      lastFinishedAt: at,
     });
+    expect(
+      projectMobileWorkspaces([{ ...terminal, lastAgentFinishedAt: undefined }], { attention: { sessions } })[0],
+    ).not.toHaveProperty("lastFinishedAt");
+    expect(projectMobileWorkspaces([workspace], { attention: { sessions } })[0].lastFinishedAt).toBe(at);
+    const runtime = { attention: { sessions }, taskRunner: { job: { state: "running" } } };
+    expect(projectMobileWorkspaces([workspace], runtime)[0]).not.toHaveProperty("lastFinishedAt");
   });
 });
 
