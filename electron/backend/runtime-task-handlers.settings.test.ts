@@ -101,6 +101,31 @@ describe("updateTaskSettings", () => {
     expect(broadcastState).toHaveBeenCalled();
   });
 
+  test("a phone changes model and rounds without changing either agent's permissions", async () => {
+    const { handlers, state } = makeHandlers([
+      taskWorkspace(
+        {},
+        {
+          judgeProviderConfig: { providerId: "claude", model: "opus", skipPermissions: false },
+        },
+      ),
+    ]);
+    await handlers.updateTaskSettings(
+      "ws-task",
+      {
+        workerProvider: { providerId: "claude", model: "opus" },
+        judgeProvider: { providerId: "claude", model: "sonnet" },
+        maxRounds: 8,
+      },
+      "remote:phone",
+    );
+    expect(state.workspaces[0].task).toMatchObject({
+      workerProviderConfig: { model: "opus", skipPermissions: true },
+      judgeProviderConfig: { model: "sonnet", skipPermissions: false },
+      maxRounds: 8,
+    });
+  });
+
   test("changing only the round limit leaves the panels and the restart marker alone", async () => {
     const { handlers, state } = makeHandlers();
     await handlers.updateTaskSettings("ws-task", { maxRounds: 25 });

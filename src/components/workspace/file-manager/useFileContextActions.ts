@@ -1,4 +1,4 @@
-import { computed, nextTick, type Ref } from "vue";
+import { computed, nextTick, ref, onMounted, onBeforeUnmount, type Ref } from "vue";
 import {
   ClipboardCopy,
   Copy,
@@ -18,6 +18,7 @@ import { useNotificationStore } from "../../../stores/notifications.js";
 import type { TabTemplate } from "../../../app/tab-templates.js";
 import { rlog } from "../../../lib/renderer-log.js";
 import { canSaveHostFiles, readHostFile, saveBlobAsDownload } from "../../../lib/attachment-download.js";
+import { requestWorkspaceFileCapabilities, saveHostFileToPhone } from "../../../lib/mobile-workspace-files.js";
 import type FileCommander from "./FileCommander.vue";
 import type { CommanderEntry } from "./commander-helpers.js";
 
@@ -272,26 +273,63 @@ export function useFileContextActions(ctx: FileContextActionsDeps) {
     else if (entry) deleteDialog.value = { entry };
   }
 
-  const canCopyToThisComputer = canSaveHostFiles(appStore.getApi());
+  const nativeFiles = ref({ save: false, upload: false, streamSave: false });
+  let stopListening: (() => void) | undefined;
+  onMounted(() => {
+    stopListening = requestWorkspaceFileCapabilities((capabilities) => {
+      nativeFiles.value = capabilities;
+    });
+  });
+  onBeforeUnmount(() => stopListening?.());
+  const canUpload = computed(() => !window.StridetermHost?.postMessage || nativeFiles.value.upload);
+  const canCopyToThisComputer = computed(() => canSaveHostFiles(appStore.getApi(), nativeFiles.value.save));
 
   async function onCtxCopyToThisComputer() {
     const entry = fileContextMenu.value?.entry;
     dismissMenu();
     if (entry?.kind !== "file") return;
     const name = entry.name as string;
+    const api = appStore.getApi();
+    const file = { rootPath: store.rootPath, relativePath: entry.relativePath as string };
     const notifications = useNotificationStore();
-    const progress = notifications.pushEphemeralToast({ title: "Copying to this computer", body: name, durationMs: 0 });
+    const phone = nativeFiles.value.save;
+    const progress = notifications.pushEphemeralToast({
+      title: phone ? "Saving to phone" : "Copying to this computer",
+      body: name,
+      durationMs: 0,
+    });
     try {
-      const blob = await readHostFile(appStore.getApi(), {
-        rootPath: store.rootPath,
-        relativePath: entry.relativePath as string,
-      });
-      saveBlobAsDownload(blob, name);
-      notifications.pushEphemeralToast({ title: "Saved to this computer", body: name });
+      if (phone) {
+        if (
+          !api?.fileReadChunk ||
+          !(await saveHostFileToPhone(api.fileReadChunk, file, name, nativeFiles.value.streamSave))
+        )
+          return;
+      } else {
+        const blob = await readHostFile(api, file);
+        saveBlobAsDownload(blob, name);
+      }
+      notifications.pushEphemeralToast({ title: phone ? "Saved to phone" : "Saved to this computer", body: name });
     } catch (cause) {
-      notifications.showError("Copy to this computer failed", cause);
+      notifications.showError(phone ? "Save to phone failed" : "Copy to this computer failed", cause);
     } finally {
       notifications.dismissPersistentToast(progress);
+    }
+  }
+
+  async function onCtxGitIgnore() {
+    const entry = fileContextMenu.value?.entry;
+    dismissMenu();
+    if (!entry?.relativePath || !store.gitIsRepo) return;
+    const rootPath = store.rootPath;
+    try {
+      const api = appStore.getApi();
+      if (!api?.fileGitIgnore) throw new Error("This host cannot update .gitignore.");
+      await api.fileGitIgnore({ rootPath, relativePath: entry.relativePath, isDirectory: entry.kind === "directory" });
+      if (rootPath === store.rootPath) await store.refresh();
+      showToast("Updated .gitignore");
+    } catch (error) {
+      useNotificationStore().showError("Failed to update .gitignore", error);
     }
   }
 
@@ -436,8 +474,10 @@ export function useFileContextActions(ctx: FileContextActionsDeps) {
     onCtxPaste,
     onCtxRename,
     onCtxDelete,
+    canUpload,
     canCopyToThisComputer,
     onCtxCopyToThisComputer,
+    onCtxGitIgnore,
     onCtxReveal,
     onCtxNewFile,
     onCtxNewFolder,

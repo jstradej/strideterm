@@ -10,7 +10,7 @@ The Agent Task Runner pairs a **Worker**, which makes changes, with an independe
 2. Choose the project directory. A project without a Git repository is initialized so the task has a baseline for reviewing changes. Optionally enable **Create in git worktree** to isolate the task on a new branch from the current commit.
 3. Choose a Worker and a Judge. Each role can use a different installed and signed-in CLI: Claude Code, Codex CLI, Gemini CLI, GitHub Copilot, or OpenCode.
 4. Write the task assignment, then select **Create workspace**.
-5. In the Dashboard, review the assignment. While the task is idle, the **Status** tab lets you still change each agent's provider, model, effort and permission setting, and the maximum rounds, then select **Start**.
+5. In the Dashboard, review the assignment. While the task is idle, the **Status** tab lets you still change each agent's provider, model, effort and permission setting, and the maximum rounds, then select **Start**. On a paired phone you can change the agents and round limit of an idle task. Permission settings remain on the host.
 
 Write a brief with concrete deliverables and checks you expect the Worker to run. A useful assignment names the behavior you want, important constraints, and how you will recognize completion. The generated Assignment files are editable before and during a task: **Task** is your brief, **Worker** provides the Worker instructions, and **Judge** provides review instructions. Changes apply on the next Start or Continue. Keep unrelated requests in separate task workspaces so each Judge can evaluate one clear outcome.
 

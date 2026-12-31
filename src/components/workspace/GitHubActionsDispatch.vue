@@ -89,6 +89,8 @@ import { onBeforeUnmount, ref, watch } from "vue";
 import GitHubFailureCallout from "../common/GitHubFailureCallout.vue";
 import { userFacingMessage } from "../../lib/error-message.js";
 import { rlog } from "../../lib/renderer-log.js";
+import { waitForGitHubAction } from "../../lib/repository-actions.js";
+import { mayHaveBeenCreated } from "../../lib/new-issue.js";
 import { staleConfirmationText } from "../../lib/github-wording.js";
 import { useAppStore } from "../../stores/app.js";
 import { useNotificationStore } from "../../stores/notifications.js";
@@ -173,7 +175,12 @@ async function submit() {
   }
   busy.value = true;
   try {
-    const result = await request(parsed.data);
+    let result = await request(parsed.data);
+    if (result.kind === "pending" && result.operationId) {
+      outcome.value = "Waiting for GitHub to confirm the workflow run…";
+      result = await waitForGitHubAction(result.operationId);
+      outcome.value = "";
+    }
     if (unmounted) {
       // The pane was closed while the request was in flight: a preview changed nothing, but a run's outcome must
       // still reach the user.
@@ -239,6 +246,14 @@ async function submit() {
     }
   } catch (cause) {
     confirmation.value = undefined;
+    if (plan && mayHaveBeenCreated(cause)) {
+      if (unmounted) reportHiddenOutcome(parsed.data.repository, props.workflowName, "uncertain");
+      else {
+        outcome.value = dispatchOutcomeText.uncertain;
+        outcomeFailed.value = true;
+      }
+      return;
+    }
     const message = userFacingMessage(cause, "Could not prepare the workflow run.");
     if (unmounted) notifications.showError(`Run workflow failed: ${props.workflowName}`, message);
     else error.value = message;

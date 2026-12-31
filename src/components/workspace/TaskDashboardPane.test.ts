@@ -680,7 +680,30 @@ describe("TaskDashboardPane — task settings on the Status tab", () => {
     expect(summary).toContain("/home/user/projects/myapp");
   });
 
-  test("a remote client has no editor even for an idle task", () => {
+  test("a paired phone edits an idle task without sending permission flags", async () => {
+    const wrapper = mountDashboard(
+      { state: "idle" },
+      { full: true, apiOverrides: { ...settingsApi(), isRemote: true } },
+    );
+    const app = useAppStore();
+    app.isRemoteTransport = true;
+    vi.spyOn(app, "isMobileSession").mockReturnValue(true);
+    app.payload = { ...app.payload, meta: { capabilities: { mobileTaskSettings: true } } } as StatePayload;
+    await flushPromises();
+    expect(statusTab(wrapper).props("settingsEditable")).toBe(true);
+    const worker = wrapper.findAllComponents(AgentProviderConfig)[0];
+    expect(worker.find("input[type=checkbox]").exists()).toBe(false);
+    worker.vm.$emit("update:provider", { providerId: "claude", model: "opus", effort: "", skipPermissions: true });
+    worker.vm.$emit("commit");
+    await flushPromises();
+    expect(updateTaskSettings).toHaveBeenCalledWith({
+      workspaceId: "ws-task",
+      workerProvider: { providerId: "claude", model: "opus", effort: "" },
+    });
+    wrapper.unmount();
+  });
+
+  test("a remote browser has no editor even for an idle task", () => {
     const wrapper = mountDashboard({ state: "idle" }, { full: true, apiOverrides: settingsApi() });
     useAppStore().isRemoteTransport = true;
     return wrapper.vm.$nextTick().then(() => {
@@ -688,7 +711,7 @@ describe("TaskDashboardPane — task settings on the Status tab", () => {
     });
   });
 
-  test("a transport without the method (browser, phone, paired desktop) has no editor", () => {
+  test("a transport without the method has no editor", () => {
     const wrapper = mountDashboard({ state: "idle" }, { full: true });
     expect(statusTab(wrapper).props("settingsEditable")).toBe(false);
     expect(wrapper.findAll(".agent-config-section")).toHaveLength(0);

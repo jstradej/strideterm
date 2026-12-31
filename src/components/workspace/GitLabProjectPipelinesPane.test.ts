@@ -30,6 +30,7 @@ vi.mock("../../stores/app.js", () => ({
         capabilities: {
           mobileGitLabProjectJobLogs: mobile.projectJobLogs,
           mobileRepositoryActions: remote.capable,
+          mobileCiDispatch: remote.capable,
         },
       },
     },
@@ -221,8 +222,7 @@ async function openPipeline(who: { remote: boolean; peer: boolean; mobile: boole
 test.each(clients)("offers retry to %s only where the desktop answers it", async (_name, who, offered) => {
   const wrapper = await openPipeline(who);
   expect(wrapper.findAll("button").some((button) => button.text() === "Retry pipeline")).toBe(offered);
-  // Starting a pipeline stays on the desktop.
-  expect(wrapper.find(".gitlab-project-pipelines__run").exists()).toBe(false);
+  expect(wrapper.find(".gitlab-project-pipelines__run").exists()).toBe(offered);
   wrapper.unmount();
 });
 

@@ -75,8 +75,6 @@ describe("remote transport API parity — no method silently missing its remote 
     "saveRegistryConnection",
     "deleteRegistryConnection",
     "testRegistryConnection",
-    // Re-points an idle task's Worker/Judge at another agent: choosing what runs on the machine is decided there.
-    "updateTaskSettings",
     // Credentials held for external systems: listing and removing them is a decision for the desktop user only.
     "listCredentials",
     "removeCredential",
@@ -301,7 +299,6 @@ describe("remote transport API parity — no method silently missing its remote 
     "previewGitHubStackBase",
     "retryGitHubStackRegistration",
     // PR metadata writes use the same desktop-only policy as issue metadata updates.
-    "runGitLabProjectPipeline",
     "setGitHubProjectCardField",
     "setGitHubIssueState",
     // Attachments go through the host's own `gh` login, so adding them and asking about that login stay desktop only.

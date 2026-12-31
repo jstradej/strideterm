@@ -467,12 +467,12 @@ describe("SftpBrowserPane as a mobile session", () => {
     appState.mobile = true;
   });
 
-  test("never offers Download, in the toolbar or the menu, and download does nothing if called", async () => {
+  test("offers Download from the toolbar and the file menu", async () => {
     const { wrapper } = await mountPane();
-    expect(wrapper.find('[data-testid="sftp-download"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="sftp-download"]').exists()).toBe(true);
     await wrapper.find('[data-testid="sftp-row-a.txt"]').trigger("contextmenu", { clientX: 1, clientY: 1 });
     expect(wrapper.find('[data-testid="sftp-menu"]').exists()).toBe(true);
-    expect(wrapper.find('[data-testid="sftp-menu-download"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="sftp-menu-download"]').exists()).toBe(true);
     expect(fakeApi.sshFileDownload).not.toHaveBeenCalled();
   });
 });

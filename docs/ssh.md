@@ -105,7 +105,7 @@ The file browser also works over remote access, with these differences:
 - Sign-in and host-key questions appear on the device you are using.
 - **Upload:** drag files from the Files tab onto the list. Files stored on the remote device itself cannot be uploaded.
 - **Download:** files are saved on the computer running strIDEterm, into a workspace folder you choose, not onto the remote device.
-- **Phone:** a paired phone can browse the host's files, but uploading and downloading are not available.
+- On a paired phone, select the items in the SFTP browser and tap **Download…**. Choose a workspace folder in your current profile on the desktop. To save a copy on the phone, open **Files** in that workspace and choose **Save to phone…** from the file menu.
 
 ## SSH tabs and AI tools
 

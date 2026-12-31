@@ -463,10 +463,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, effectScope, onBeforeUnmount, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import "./pipeline-catalogue.css";
 import GitHubFailureCallout from "../common/GitHubFailureCallout.vue";
-import { canRunRepositoryActions, isLocalDesktop } from "../../lib/repository-actions.js";
+import { canRunRepositoryActions, waitForGitHubAction } from "../../lib/repository-actions.js";
 import { mayHaveBeenCreated } from "../../lib/new-issue.js";
 import { useAppStore } from "../../stores/app.js";
 import { useNotificationStore } from "../../stores/notifications.js";
@@ -584,8 +584,7 @@ const canSendCommands = computed(
   () => canRunRepositoryActions() && Boolean(appStore.getApi()?.runGitHubActionsCommand),
 );
 const canWriteActions = computed(() => canSendCommands.value && repositoryWriteAccess.value === "confirmed");
-// Starting a workflow stays on the desktop; a phone only reruns and cancels.
-const canDispatch = computed(() => canWriteActions.value && isLocalDesktop());
+const canDispatch = computed(() => canWriteActions.value && canRunRepositoryActions("mobileCiDispatch"));
 const canCommand = computed(
   () => canWriteActions.value && Boolean(detail.value && detail.value.attempt === detail.value.run.attempt),
 );
@@ -860,20 +859,10 @@ function awaitOutcome(
   runId: number,
   current: number,
 ) {
-  const scope = effectScope(true);
-  scope.run(() =>
-    watch(
-      () => appStore.payload?.operations?.lastResults.find((entry) => entry.operationId === operationId),
-      (finished) => {
-        if (!finished) return;
-        scope.stop();
-        const kind = ("result" in finished ? finished.result.kind : "uncertain") as CommandOutcomeKind;
-        if (generation === current) showCommandOutcome(action, targetRepository, runId, kind);
-        else reportHiddenCommandOutcome(action, targetRepository, runId, kind);
-      },
-      { immediate: true },
-    ),
-  );
+  void waitForGitHubAction(operationId).then(({ kind }) => {
+    if (generation === current) showCommandOutcome(action, targetRepository, runId, kind);
+    else reportHiddenCommandOutcome(action, targetRepository, runId, kind);
+  });
 }
 
 function commandOutcomes(action: GitHubActionsCommand) {

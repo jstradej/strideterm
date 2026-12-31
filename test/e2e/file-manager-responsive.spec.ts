@@ -351,6 +351,66 @@ test.describe("Mobile editor keyboard", () => {
     await mock?.close();
   });
 
+  test("a phone can save a project file, upload into a chosen folder and edit .gitignore by touch", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      window.StridetermHost = {
+        postMessage(raw) {
+          const message = JSON.parse(raw);
+          if (message.type === "workspace-file-capabilities") {
+            window.dispatchEvent(
+              new CustomEvent("strideterm:workspace-file-capabilities", {
+                detail: { save: true, upload: true, streamSave: true },
+              }),
+            );
+          } else if (message.type === "workspace-file-save") {
+            const { requestId, offset, data, name } = message;
+            sessionStorage.setItem("saved-file", name + " " + atob(data));
+            window.dispatchEvent(
+              new CustomEvent("strideterm:workspace-file-save-result", { detail: { requestId, offset, status: "ok" } }),
+            );
+          }
+        },
+      };
+    });
+    const file = { name, relativePath: name, kind: "file", extension: ".md", size: 5, isHidden: false };
+    const folder = { name: "docs", relativePath: "docs", kind: "directory", isHidden: false };
+    await page.route("**/api/file/list", (route) => route.fulfill({ json: { path: "", entries: [file, folder] } }));
+    await page.route("**/api/file/git-status", (route) =>
+      route.fulfill({ json: { isRepo: true, entries: {}, directories: {} } }),
+    );
+    await page.route("**/api/file/read-chunk", (route) =>
+      route.fulfill({ json: { data: "aGVsbG8=", size: 5, eof: true } }),
+    );
+    await page.route("**/api/file/git-ignore", (route) => route.fulfill({ json: { ok: true, added: true } }));
+    const uploads: Record<string, unknown>[] = [];
+    await page.route("**/api/file/upload", (route) => {
+      uploads.push(route.request().postDataJSON());
+      return route.fulfill({ json: { transferId: "upload-1" } });
+    });
+    await page.setViewportSize({ width: 375, height: 760 });
+    await openApp(page, mock);
+    await page.locator(".mobile-tab-picker__trigger").tap();
+    await page.locator(".mobile-tab-picker__item", { hasText: "Files" }).first().tap();
+    const actions = page.getByRole("button", { name: "Actions for README.md" });
+    await actions.tap();
+    await page.getByRole("button", { name: "Save to phone…" }).tap();
+    await expect.poll(() => page.evaluate(() => sessionStorage.getItem("saved-file"))).toBe("README.md hello");
+    await actions.tap();
+    const ignore = page.waitForRequest("**/api/file/git-ignore");
+    await page.getByRole("button", { name: "Add to .gitignore" }).tap();
+    expect((await ignore).postDataJSON()).toMatchObject({ relativePath: name, isDirectory: false });
+    await page.getByRole("button", { name: "Actions for docs" }).tap();
+    const picker = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "Upload files here…" }).tap();
+    await (await picker).setFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("hello") });
+    await expect.poll(() => uploads.map((row) => row.action)).toEqual(["begin", "chunk", "finish"]);
+    expect(uploads[0]).toMatchObject({ name: "notes.txt", parentPath: "docs", size: 5 });
+    expect(uploads[1]).toMatchObject({ data: "aGVsbG8=", offset: 0 });
+    assertNoErrors(page);
+  });
+
   test("a phone can add a folder inside the directory selected in Files", async ({ page }) => {
     await page.addInitScript(() => {
       window.StridetermHost = { postMessage() {} };

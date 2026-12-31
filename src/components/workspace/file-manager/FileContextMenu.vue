@@ -117,11 +117,11 @@
         ><span>{{ revealLabel }}</span>
       </button>
       <button
-        v-if="!appStore.isMobileSession?.()"
+        v-if="canUpload"
         type="button"
         class="context-menu__item"
         :disabled="!!store.uploadStatus"
-        title="Choose files from this computer to add to the selected folder. Existing names are skipped."
+        title="Choose files from this device to add to the selected folder. Existing names are skipped."
         @click="emit('upload')"
       >
         <span class="context-menu__icon" aria-hidden="true"><Upload :size="15" /></span><span>Upload files here…</span>
@@ -131,11 +131,19 @@
         type="button"
         class="context-menu__item"
         data-role="copy-to-this-computer"
-        title="Download the file from the other computer and save it on this one"
+        title="Download the file to this device"
         @click="emit('copy-to-this-computer')"
       >
         <span class="context-menu__icon" aria-hidden="true"><Download :size="15" /></span
-        ><span>Copy to this computer</span>
+        ><span>{{ appStore.isMobileSession?.() ? "Save to phone…" : "Copy to this computer" }}</span>
+      </button>
+      <button
+        v-if="appStore.isMobileSession?.() && store.gitIsRepo && !fileContextMenu.background"
+        type="button"
+        class="context-menu__item"
+        @click="emit('git-ignore')"
+      >
+        <span class="context-menu__icon" aria-hidden="true"><EyeOff :size="15" /></span><span>Add to .gitignore</span>
       </button>
       <div class="context-menu__divider"></div>
       <button
@@ -280,6 +288,7 @@ import {
   Download,
   ExternalLink,
   FileDiff as FileDiffIcon,
+  EyeOff,
   FilePlus,
   Bot,
   FolderOpen,
@@ -307,6 +316,7 @@ defineProps<{
   commanderRef: InstanceType<typeof FileCommander> | null;
   remoteActions: { label: string; icon: Component; run: () => unknown; disabled?: boolean }[];
   folderAgentTemplates: TabTemplate[];
+  canUpload: boolean;
   canCopyToThisComputer: boolean;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   isTextLikeEntry: (entry: Record<string, any>) => boolean;
@@ -321,6 +331,7 @@ const emit = defineEmits<{
   reveal: [];
   upload: [];
   "copy-to-this-computer": [];
+  "git-ignore": [];
   "copy-path": [];
   "copy-relative-path": [];
   copy: [];

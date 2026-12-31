@@ -416,7 +416,7 @@ describe("SSH file access policy", () => {
     expect(await fs.readFile(path.join(workspaceRoot, "r.txt"), "utf8")).toBe("remote");
   });
 
-  test("a mobile session may upload but never download", async () => {
+  test("a mobile session can upload and download within the workspace", async () => {
     const { handlers, connectTab, workspaceRoot, remoteRoot, tabRef } = await setup();
     await connectTab();
     await write(path.join(workspaceRoot, "from-phone.txt"), "p");
@@ -430,12 +430,14 @@ describe("SSH file access policy", () => {
     await handlers.service.transfers.idle();
     expect(handlers.service.transfers.get(transferId)?.state).toBe("succeeded");
 
-    await expect(
-      handlers.sshFileDownload({ ...tabRef, remotePaths: ["/docs/r.txt"], localDir: workspaceRoot }, REMOTE, {
-        mobile: true,
-      }),
-    ).rejects.toMatchObject({ code: "denied-for-mobile" });
-    expect(await fs.readdir(workspaceRoot)).toEqual(["from-phone.txt"]);
+    const download = await handlers.sshFileDownload(
+      { ...tabRef, remotePaths: ["/docs/r.txt"], localDir: workspaceRoot },
+      REMOTE,
+      { mobile: true },
+    );
+    await handlers.service.transfers.idle();
+    expect(handlers.service.transfers.get(download.transferId)?.state).toBe("succeeded");
+    expect(await fs.readFile(path.join(workspaceRoot, "r.txt"), "utf8")).toBe("remote");
   });
 
   test("pasting an image: a remote viewer is refused", async () => {

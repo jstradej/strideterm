@@ -24,7 +24,7 @@
       :git-is-repo="store.gitIsRepo"
       :dirty-count="store.dirtyCount"
       :layout-mode="store.layoutMode"
-      :show-upload="!appStore.isMobileSession?.()"
+      :show-upload="canUpload"
       :upload-disabled="!store.rootPath || !!store.uploadStatus"
       @upload="openUploadPicker()"
       @create-file="onCreateFile"
@@ -281,6 +281,7 @@
       :commander-ref="commanderRef"
       :remote-actions="remoteActions"
       :folder-agent-templates="folderAgentTemplates"
+      :can-upload="canUpload"
       :can-copy-to-this-computer="canCopyToThisComputer"
       :is-text-like-entry="isTextLikeEntry"
       @open="onCtxOpen"
@@ -291,6 +292,7 @@
       @reveal="onCtxReveal"
       @upload="onCtxUpload"
       @copy-to-this-computer="onCtxCopyToThisComputer"
+      @git-ignore="onCtxGitIgnore"
       @copy-path="onCtxCopyPath"
       @copy-relative-path="onCtxCopyRelativePath"
       @copy="onCtxCopy"
@@ -684,8 +686,10 @@ const {
   onCtxPaste,
   onCtxRename,
   onCtxDelete,
+  canUpload,
   canCopyToThisComputer,
   onCtxCopyToThisComputer,
+  onCtxGitIgnore,
   onCtxReveal,
   onCtxNewFile,
   onCtxNewFolder,
@@ -876,7 +880,7 @@ function onUploadDragOver(event: DragEvent) {
   if (!event.dataTransfer?.types?.includes("Files") || store.layoutMode === "commander") return;
   event.preventDefault();
   event.stopPropagation();
-  event.dataTransfer.dropEffect = appStore.isMobileSession?.() || store.uploadStatus ? "none" : "copy";
+  event.dataTransfer.dropEffect = store.uploadStatus ? "none" : "copy";
 }
 
 function onUploadDrop(event: DragEvent) {
@@ -884,7 +888,6 @@ function onUploadDrop(event: DragEvent) {
   event.preventDefault();
   if (store.layoutMode === "commander") return;
   event.stopPropagation();
-  if (appStore.isMobileSession?.()) return;
   const target = event.target as Element;
   const folder = target.closest<HTMLElement>("[data-upload-folder]")?.dataset.uploadFolder;
   const path = folder ?? (target.closest(".file-manager__tree") ? "" : store.currentPath);

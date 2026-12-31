@@ -65,13 +65,13 @@ export async function readAttachment(
 
 /**
  * Whether this window can copy a host's workspace file to this computer: a remote window whose transport reads file
- * blocks. The phone app's WebView cannot save a browser download yet, so it is left out.
+ * blocks. The phone's WebView needs its native document picker.
  */
-export function canSaveHostFiles(api: Partial<Transport> | null | undefined): boolean {
+export function canSaveHostFiles(api: Partial<Transport> | null | undefined, nativeSave = false): boolean {
   return (
     api?.isRemote === true &&
     typeof api.fileReadChunk === "function" &&
-    typeof window.StridetermHost?.postMessage !== "function"
+    (nativeSave || typeof window.StridetermHost?.postMessage !== "function")
   );
 }
 

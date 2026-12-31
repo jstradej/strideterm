@@ -1461,6 +1461,8 @@ export interface MetaState {
     mobileGitHubIssueCreate?: boolean;
     /** A paired phone may edit, close and reopen issues, rerun and cancel runs, and set PR metadata and follow. */
     mobileRepositoryActions?: boolean;
+    mobileCiDispatch?: boolean;
+    mobileTaskSettings?: boolean;
     issueDevelopment?: boolean;
     /** createWorktree takes `agent`; an older host would ignore it and start nothing. */
     worktreeAgent?: boolean;

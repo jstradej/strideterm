@@ -32,6 +32,7 @@ import {
   gitlabMergeRequestFollowSchema,
   gitLabIssueUpdateSchema,
   gitLabIssueStatusSchema,
+  gitLabRunProjectPipelineSchema,
   gitLabProjectPipelineActionSchema,
   type GitHubFileViewed,
   type GitHubReviewThreadResolution,
@@ -65,6 +66,11 @@ import {
   reviewAgentPreparationStopSchema,
   fileSearchSchema,
   fileCreateSchema,
+  fileDeleteSchema,
+  fileMoveSchema,
+  fileRenameSchema,
+  fileWriteSchema,
+  fileGitIgnoreSchema,
   filePreviewSchema,
   quickFixCreateSchema,
   githubQuickFixCreateSchema,
@@ -74,6 +80,7 @@ import {
   worktreePathPreviewSchema,
   taskWorkspaceActionSchema,
   taskUpdateDescriptionSchema,
+  mobileTaskUpdateSettingsSchema,
   taskCompanionCreateSchema,
   taskCompanionAnswerSchema,
   workspaceIdSchema,
@@ -113,7 +120,7 @@ import { giteaRequestSchema } from "../shared/gitea-requests.js";
 import {
   gitHubActionsJobLogSchema,
   gitHubActionsCatalogSchema,
-  gitHubActionsRunCommandSchema,
+  gitHubActionsCommandSchema,
 } from "../shared/github-actions-catalog.js";
 import { gitHubReviewHistorySchema } from "../shared/github-review-history.js";
 import { gitLabReviewHistorySchema } from "../shared/gitlab-review-history.js";
@@ -273,7 +280,7 @@ export function createRemoteSlotRoutes(ctx: RemoteSlotRoutesCtx) {
     };
 
   // SSH file routes: the runtime applies the access policy (own profile only, the live SSH tab only, local paths
-  // inside the profile's roots, no download for a phone). Every action of a MOBILE session leaves a `session.file`
+  // inside the profile's roots). Every action of a MOBILE session leaves a `session.file`
   // audit row — the host label and the paths named, never a byte of content.
   const sshFileRoute =
     (
@@ -563,7 +570,7 @@ export function createRemoteSlotRoutes(ctx: RemoteSlotRoutesCtx) {
     "/api/github/actions-command": (body, windowId) => {
       requirePairedMobileViewer(windowId);
       return runtime.runGitHubActionsCommand(
-        validateIpc(gitHubActionsRunCommandSchema, body, "POST /api/github/actions-command"),
+        validateIpc(gitHubActionsCommandSchema, body, "POST /api/github/actions-command"),
         windowId,
         "mobile",
       );
@@ -699,6 +706,14 @@ export function createRemoteSlotRoutes(ctx: RemoteSlotRoutesCtx) {
       requirePairedMobileViewer(windowId);
       return runtime.setGitLabIssueStatus(
         validateIpc(gitLabIssueStatusSchema.strict(), body, "POST /api/gitlab/issues/status"),
+        windowId,
+        "mobile",
+      );
+    },
+    "/api/gitlab/project-pipelines/run": (body, windowId) => {
+      requirePairedMobileViewer(windowId);
+      return runtime.runGitLabProjectPipeline(
+        validateIpc(gitLabRunProjectPipelineSchema, body, "POST /api/gitlab/project-pipelines/run"),
         windowId,
         "mobile",
       );
@@ -919,19 +934,21 @@ export function createRemoteSlotRoutes(ctx: RemoteSlotRoutesCtx) {
     "/api/file/upload": fileRoute("upload", (body) =>
       fm.uploadFile(validateIpc(fileUploadSchema, body, "/api/file/upload")),
     ),
-    "/api/file/write": fileRoute("write", (body) =>
-      fm.writeFileContent(
-        body.rootPath as string,
-        body.relativePath as string,
-        body.content as string,
-        typeof body.expectedMtimeMs === "number" && Number.isFinite(body.expectedMtimeMs)
-          ? body.expectedMtimeMs
-          : undefined,
-      ),
-    ),
-    "/api/file/create-file": fileRoute("create-file", (body) =>
-      fm.createFile(body.rootPath as string, body.parentPath as string, body.name as string),
-    ),
+    "/api/file/write": fileRoute("write", async (body) => {
+      const { rootPath, relativePath, content, expectedMtimeMs } = validateIpc(
+        fileWriteSchema,
+        body,
+        "/api/file/write",
+      );
+      return fm.writeFileContent(rootPath, relativePath, content, expectedMtimeMs);
+    }),
+    "/api/file/create-file": fileRoute("create-file", async (body) => {
+      const { rootPath, parentPath, name } = validateIpc(fileCreateSchema, body, "/api/file/create-file");
+      if (name === "." || name === ".." || /[\\/]/.test(name)) {
+        throw new ClientRequestError("Enter a single file name.");
+      }
+      return fm.createFile(rootPath, parentPath, name);
+    }),
     "/api/file/create-dir": fileRoute("create-dir", async (body, viewer) => {
       const request = fileCreateSchema.safeParse(body);
       if (!request.success) throw new ClientRequestError("Choose a parent folder and enter a folder name.");
@@ -942,21 +959,26 @@ export function createRemoteSlotRoutes(ctx: RemoteSlotRoutesCtx) {
       }
       return fm.createDirectory(rootPath, parentPath, name);
     }),
-    "/api/file/rename": fileRoute("rename", (body) =>
-      fm.renameEntry(body.rootPath as string, body.relativePath as string, body.newName as string),
-    ),
-    "/api/file/delete": fileRoute("delete", (body) =>
-      fm.deleteEntry(body.rootPath as string, body.relativePath as string),
-    ),
-    "/api/file/git-ignore": fileRoute("git-ignore", (body) =>
-      fm.addToGitignore(body.rootPath as string, body.relativePath as string, body.isDirectory === true),
-    ),
-    "/api/file/move": fileRoute("move", (body) =>
-      fm.moveEntry(body.rootPath as string, body.fromPath as string, body.toPath as string),
-    ),
-    "/api/file/copy": fileRoute("copy", (body) =>
-      fm.copyEntry(body.rootPath as string, body.fromPath as string, body.toPath as string),
-    ),
+    "/api/file/rename": fileRoute("rename", async (body) => {
+      const { rootPath, relativePath, newName } = validateIpc(fileRenameSchema, body, "/api/file/rename");
+      return fm.renameEntry(rootPath, relativePath, newName);
+    }),
+    "/api/file/delete": fileRoute("delete", async (body) => {
+      const { rootPath, relativePath } = validateIpc(fileDeleteSchema, body, "/api/file/delete");
+      return fm.deleteEntry(rootPath, relativePath);
+    }),
+    "/api/file/git-ignore": fileRoute("git-ignore", async (body) => {
+      const { rootPath, relativePath, isDirectory } = validateIpc(fileGitIgnoreSchema, body, "/api/file/git-ignore");
+      return fm.addToGitignore(rootPath, relativePath, isDirectory);
+    }),
+    "/api/file/move": fileRoute("move", async (body) => {
+      const { rootPath, fromPath, toPath } = validateIpc(fileMoveSchema, body, "/api/file/move");
+      return fm.moveEntry(rootPath, fromPath, toPath);
+    }),
+    "/api/file/copy": fileRoute("copy", async (body) => {
+      const { rootPath, fromPath, toPath } = validateIpc(fileMoveSchema, body, "/api/file/copy");
+      return fm.copyEntry(rootPath, fromPath, toPath);
+    }),
     "/api/file/info": fileRoute("info", (body) => fm.getFileInfo(body.rootPath as string, body.relativePath as string)),
     "/api/file/git-status": fileRoute("git-status", (body) =>
       fm.getGitFileStatus(body.rootPath as string, { includeIgnored: !!body.includeIgnored }),
@@ -1092,6 +1114,11 @@ export function createRemoteSlotRoutes(ctx: RemoteSlotRoutesCtx) {
     "/api/task/pause": (body, windowId) => Promise.resolve(runtime.pauseTask(body.workspaceId, windowId)),
     "/api/task/resume": (body, windowId) => Promise.resolve(runtime.resumeTask(body.workspaceId, windowId)),
     "/api/task/reset": (body, windowId) => runtime.resetTask(body.workspaceId, windowId),
+    "/api/task/update-settings": (body, windowId) => {
+      requirePairedMobileViewer(windowId);
+      const parsed = validateIpc(mobileTaskUpdateSettingsSchema, body, "POST /api/task/update-settings");
+      return runtime.updateTaskSettings(parsed.workspaceId, parsed, windowId);
+    },
     "/api/task/update-description": (body, windowId) => {
       const parsed = validateIpc(taskUpdateDescriptionSchema, body, "POST /api/task/update-description");
       return runtime.updateTaskDescription(parsed.workspaceId, parsed.description, windowId);

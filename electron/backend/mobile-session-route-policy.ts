@@ -9,8 +9,7 @@
  *
  * Two layers, both pure:
  *  1. a route that is never available to a mobile session (global security
- *     posture: tokens, tunnels, hooks, profiles, credentials, docker mutation,
- *     file writes);
+ *     posture: tokens, tunnels, hook installation, profiles, credentials, Docker shells);
  *  2. for every other route, a blanket guard over the targets the body names —
  *     a workspace, project, session, connection or profile that EXISTS must
  *     belong to the session's profile. An id that does not exist is allowed:
@@ -23,6 +22,8 @@
  * purpose rather than inheriting "guarded" by default.
  */
 
+import { z } from "zod";
+
 export type MobileRouteDenyReason = "route-not-available-to-mobile" | "target-outside-profile" | "capability-missing";
 
 export type MobileRouteDecision = { allow: true } | { allow: false; reason: MobileRouteDenyReason; detail?: string };
@@ -32,7 +33,6 @@ export type MobileRouteClass = "deny" | "own-check" | "guarded";
 
 /** Exact routes that are never available. */
 export const MOBILE_DENIED_ROUTES: ReadonlySet<string> = new Set([
-  "/api/settings/update",
   // Writes the personal identity into the persisted connection; a phone may verify, not change it.
   "/api/jira/own-identity/set",
   "/api/azure/save-connection",
@@ -46,17 +46,7 @@ export const MOBILE_DENIED_ROUTES: ReadonlySet<string> = new Set([
   "/api/gitlab/verify-connection",
   "/api/session/activate",
   "/api/session/activate-in-window",
-  "/api/file/upload",
-  "/api/file/write",
-  "/api/file/create-file",
-  "/api/file/rename",
-  "/api/file/delete",
-  "/api/file/git-ignore",
-  "/api/file/move",
-  "/api/file/copy",
-  // Writes the desktop's disk, like the file writes above; upload (read from the profile's roots) stays available.
-  "/api/ssh-file/download",
-  // A phone uploads through its own sealed path (/api/mobile/attachments) with the phone limits; these carry the
+  // A phone uploads attachments through /api/mobile/attachments with the phone limits. These routes carry the
   // desktop ones. A phone reads a workspace file, an attachment under .strideterm/attachments included, through the
   // guarded and audited /api/file/read-chunk instead.
   "/api/attachment/upload/begin",
@@ -66,7 +56,7 @@ export const MOBILE_DENIED_ROUTES: ReadonlySet<string> = new Set([
   "/api/attachment/read",
 ]);
 
-/** Route families that are never available. */
+/** Deny these families by default. Only explicit read routes and named grants can opt in. */
 export const MOBILE_DENIED_PREFIXES: readonly string[] = [
   "/api/remote/token/",
   "/api/tunnel/",
@@ -77,7 +67,7 @@ export const MOBILE_DENIED_PREFIXES: readonly string[] = [
   "/api/codex-hook/",
   "/api/copilot-hook/",
   "/api/opencode-hook/",
-  // Docker is not bound to a profile: a mutation or a shell acts on the host.
+  // Docker is host-wide. Only reads and start/stop/restart are exposed.
   "/api/docker/",
 ];
 
@@ -203,13 +193,30 @@ export const MOBILE_PROBE_ROUTES: ReadonlySet<string> = new Set([
 
 /** Routes that need an explicit paired-device grant in addition to profile scoping. */
 export const MOBILE_REQUIRED_CAPABILITIES: Readonly<Record<string, string>> = {
-  // Files can add one empty folder under the profile's workspace roots. File writes stay denied.
+  "/api/file/upload": "remote.webSession",
+  "/api/file/write": "remote.webSession",
+  "/api/file/create-file": "remote.webSession",
+  "/api/file/rename": "remote.webSession",
+  "/api/file/delete": "remote.webSession",
+  "/api/file/git-ignore": "remote.webSession",
+  "/api/file/move": "remote.webSession",
+  "/api/file/copy": "remote.webSession",
+  "/api/ssh-file/download": "remote.webSession",
+  "/api/claude-hook/status": "remote.webSession",
+  "/api/gemini-hook/status": "remote.webSession",
+  "/api/codex-hook/status": "remote.webSession",
+  "/api/copilot-hook/status": "remote.webSession",
+  "/api/opencode-hook/status": "remote.webSession",
+  "/api/docker/action": "remote.webSession",
+  "/api/docker/compose-action": "remote.webSession",
+  "/api/settings/update": "remote.webSession",
   "/api/file/create-dir": "remote.webSession",
   "/api/jira/ensure-workspace": "remote.webSession",
   // Starts or types into an agent; the session they name is profile-guarded.
   "/api/agent-handoff/start": "remote.webSession",
   "/api/agent-handoff/options": "remote.webSession",
   "/api/agent-usage/read": "status.read",
+  "/api/task/update-settings": "task.control",
   "/api/task/reject-verdict": "task.control",
   "/api/task/resend-instruction": "task.control",
   "/api/review/start": "review.start",
@@ -228,7 +235,9 @@ export function classifyMobileRoute(pathname: string): MobileRouteClass {
   }
   if (MOBILE_DENIED_ROUTES.has(pathname)) return "deny";
   if (MOBILE_DENIED_PREFIXES.some((p) => pathname.startsWith(p))) {
-    return MOBILE_DOCKER_READ_ROUTES.has(pathname) ? "guarded" : "deny";
+    return MOBILE_DOCKER_READ_ROUTES.has(pathname) || Object.hasOwn(MOBILE_REQUIRED_CAPABILITIES, pathname)
+      ? "guarded"
+      : "deny";
   }
   return "guarded";
 }
@@ -262,12 +271,18 @@ export function workspaceOfSessionId(sessionId: string): string {
 
 export function evaluateMobileRoute(input: MobileRouteInput): MobileRouteDecision {
   const { pathname, body, profileId } = input;
-  // A mobile terminal persists its own zoom through the normal settings API.
-  // Keep that route denied by default, but allow this one transport-specific,
-  // non-security preference when it is the entire request. In particular, a
-  // mixed settings patch must not inherit permission for any other setting.
-  if (pathname === "/api/settings/update" && isMobileTerminalFontSizeUpdate(body)) {
-    return { allow: true };
+  if (pathname === "/api/settings/update") {
+    // Older pairings already persist terminal zoom. Other edits require a live web session grant.
+    if (isMobileTerminalFontSizeUpdate(body)) return { allow: true };
+    if (!mobileSettingsUpdate.safeParse(body).success) return { allow: false, reason: "route-not-available-to-mobile" };
+  }
+  if (
+    (pathname === "/api/docker/action" || pathname === "/api/docker/compose-action") &&
+    body.action !== "start" &&
+    body.action !== "stop" &&
+    body.action !== "restart"
+  ) {
+    return { allow: false, reason: "route-not-available-to-mobile" };
   }
   const cls = classifyMobileRoute(pathname);
   if (cls === "own-check") return { allow: true };
@@ -360,3 +375,44 @@ function isMobileTerminalFontSizeUpdate(body: Record<string, unknown>): boolean 
   const size = entries[0][1];
   return typeof size === "number" && Number.isInteger(size) && size >= 8 && size <= 32;
 }
+
+// Only the host preferences exposed in the paired phone's settings pages. Reject an
+// entire mixed patch, including any unrecognised keys nested in a permitted section.
+const mobileTemplates = z.array(
+  z.strictObject({
+    id: z.string(),
+    title: z.string(),
+    command: z.string(),
+    icon: z.string(),
+    platforms: z.array(z.string()).optional(),
+  }),
+);
+const mobileSettingsUpdate = z.strictObject({
+  settings: z
+    .strictObject({
+      terminalFontSizeRemote: z.number().int().min(8).max(32).optional(),
+      git: z
+        .strictObject({
+          ui: z.strictObject({ showAllActions: z.boolean(), updateStrategy: z.enum(["rebase", "merge"]) }).partial(),
+        })
+        .optional(),
+      notifications: z
+        .strictObject({
+          programStatus: z.boolean(),
+          agentTopic: z.boolean(),
+          agentsOnly: z.boolean(),
+          subagentCompletion: z.boolean(),
+          shellIntegration: z.boolean(),
+          notifyOnActivity: z.boolean(),
+          promptQuietMs: z.number().int().positive(),
+          agentQuietMs: z.number().int().positive(),
+          agentQuietFastMs: z.number().int().positive(),
+          alertCooldownMs: z.number().int().nonnegative(),
+        })
+        .partial()
+        .optional(),
+      tabTemplates: mobileTemplates.optional(),
+      tabTemplatesBase: mobileTemplates.optional(),
+    })
+    .refine((patch) => Object.keys(patch).length > 0 && (!patch.tabTemplatesBase || !!patch.tabTemplates)),
+});

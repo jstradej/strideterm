@@ -1193,7 +1193,7 @@ describe("a mobile session's activity is audited (metadata only)", () => {
     });
   });
 
-  test("a mobile session cannot download over SSH: refused before the runtime, nothing recorded as done", async () => {
+  test("SSH downloads without the paired web session grant are refused before the runtime", async () => {
     await withAuditedServer({}, async ({ baseUrl, sshFileCalls, seedTicket }) => {
       seedTicket("t1", "s1", "dev-1");
       const cookie = await bootstrap(baseUrl, "t1", "s1");

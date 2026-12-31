@@ -259,7 +259,7 @@ import { useAppStore } from "../../stores/app.js";
 import { useNotificationStore } from "../../stores/notifications.js";
 import { userFacingMessage } from "../../lib/error-message.js";
 import { rlog } from "../../lib/renderer-log.js";
-import { canRunRepositoryActions, isLocalDesktop } from "../../lib/repository-actions.js";
+import { canRunRepositoryActions } from "../../lib/repository-actions.js";
 import { mayHaveBeenCreated } from "../../lib/new-issue.js";
 import "./pipeline-catalogue.css";
 
@@ -457,9 +457,10 @@ const canReadJobLog = computed(
     Boolean(api().readGitLabProjectJobLog) &&
     (!appStore.isMobileSession() || appStore.payload?.meta?.capabilities?.mobileGitLabProjectJobLogs === true),
 );
-// Starting a pipeline stays on the desktop; a paired phone only retries and cancels.
 const canRun = computed(() =>
-  Boolean(isLocalDesktop() && selectedProject.value?.canWrite && api().runGitLabProjectPipeline),
+  Boolean(
+    canRunRepositoryActions("mobileCiDispatch") && selectedProject.value?.canWrite && api().runGitLabProjectPipeline,
+  ),
 );
 const canWrite = computed(() =>
   Boolean(canRunRepositoryActions() && selectedProject.value?.canWrite && api().retryGitLabProjectPipeline),
@@ -745,15 +746,19 @@ async function confirmRun() {
     }${result?.refreshWarning ? ` ${result.refreshWarning}` : ""}`;
     await loadPipelines(true);
   } catch (value) {
-    const message = onError("pipeline start failed", value);
+    let message = onError("pipeline start failed", value);
+    const lost = mayHaveBeenCreated(value);
+    if (lost) message = "GitLab may have started the pipeline. Check the pipeline list before trying again.";
     if (reportHiddenFailure("GitLab pipeline start failed", message, requestGeneration)) return;
-    if (message.startsWith("GitLab did not confirm")) {
+    if (lost || message.startsWith("GitLab did not confirm")) {
       pendingRun.value = undefined;
       await loadPipelines(true);
       actionMessage.value = message;
     } else error.value = message;
   } finally {
     busyAction.value = false;
+    await nextTick();
+    actionLine.value?.scrollIntoView?.({ block: "nearest" });
   }
 }
 function tone(status: unknown) {

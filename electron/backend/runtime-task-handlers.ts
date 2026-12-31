@@ -979,7 +979,7 @@ export function createTaskHandlers<Payload>(ctx: TaskHandlerCtx<Payload>) {
       return { ok: !!result, payload: getPayload() };
     },
     /**
-     * Desktop-only: rewrites the agents and the round limit of an idle standard task. The panels are swapped in
+     * Rewrites the agents and the round limit of an idle standard task. The panels are swapped in
      * state only; a CLI that is already running keeps its process until the next Start restarts it.
      */
     async updateTaskSettings(
@@ -1014,6 +1014,7 @@ export function createTaskHandlers<Payload>(ctx: TaskHandlerCtx<Payload>) {
         }
       }
       await store.mutate((draft: AppState) => {
+        assertWorkspaceInViewerProfile(workspaceId, windowId);
         const workspace = assertTaskSettingsEditable(draft, workspaceId, taskId);
         const task = workspace.task!;
         if (patch.maxRounds !== undefined) task.maxRounds = patch.maxRounds;
@@ -1021,8 +1022,11 @@ export function createTaskHandlers<Payload>(ctx: TaskHandlerCtx<Payload>) {
           if (!config) continue;
           const panelId = role === "worker" ? task.workerPanelId : task.judgePanelId;
           const previousCommand = workspace.panels.find((panel: PanelState) => panel.id === panelId)?.command;
-          const extra = storedConfig(task, role)?.extra;
-          swapTaskAgent(workspace, role, extra ? { ...config, extra } : config);
+          const previous = storedConfig(task, role);
+          const next = windowId?.startsWith("remote:")
+            ? { ...config, skipPermissions: previous?.skipPermissions ?? false }
+            : config;
+          swapTaskAgent(workspace, role, previous?.extra ? { ...next, extra: previous.extra } : next);
           const nextCommand = workspace.panels.find((panel: PanelState) => panel.id === panelId)?.command;
           if (nextCommand !== previousCommand && !task.agentsChanged?.includes(role))
             task.agentsChanged = [...(task.agentsChanged ?? []), role];

@@ -194,6 +194,11 @@
               ></template
             >
           </span>
+          <FileActionsButton
+            v-if="row.entry && appStore.isMobileSession?.()"
+            :name="row.entry.name"
+            @open="$emit('row-contextmenu', index, $event)"
+          />
         </span>
         <span class="fcp__c fcp__c--ext">{{ row.entry ? splitName(row.entry).ext : "" }}</span>
         <span class="fcp__c fcp__c--size">{{ sizeText(row) }}</span>
@@ -216,6 +221,7 @@
 </template>
 
 <script setup lang="ts">
+import FileActionsButton from "./FileActionsButton.vue";
 import { isMobileViewport } from "../../../composables/useIsNarrow.js";
 import { ArrowLeftRight, ArrowUpToLine, Bot, GitFork, Terminal } from "@lucide/vue";
 import { macKeyboard, fileShortcut } from "./file-shortcuts.js";

@@ -141,10 +141,10 @@ The **Pipelines** tab lists the jobs of the latest pipeline and other commit sta
 Use **CI/CD** in the GitLab workspace to work with pipelines independently of an MR.
 
 1. Choose a connection, search for the project and select it. Filter by branch or tag, status or update dates, then select **Find pipelines**.
-2. Open a pipeline to inspect jobs and the end of each job log. On desktop, **Retry pipeline** is available for failed or canceled pipelines and **Cancel pipeline** for active ones. Check the account, project, branch or tag and commit before confirming.
-3. To start a new run on desktop, select **Load branches and tags**, choose the exact branch or tag and select **Run pipeline…**. Check the commit and account, then select **Confirm and run**. If the branch moved, reload the list and review the new commit first.
+2. Open a pipeline to inspect jobs and the end of each job log. On desktop or a paired phone, **Retry pipeline** is available for failed or canceled pipelines and **Cancel pipeline** for active ones. Check the account, project, branch or tag and commit before confirming.
+3. To start a new run on desktop or a paired phone, select **Load branches and tags**, choose the exact branch or tag and select **Run pipeline…**. Check the commit and account, then select **Confirm and run**. If the branch moved, reload the list and review the new commit first.
 
-Remote browsers can inspect project pipelines and logs. Retrying and canceling from **CI/CD** works on desktop and on a paired phone with an up-to-date desktop app; a retry can repeat a deployment if the pipeline contains one. Starting a pipeline requires the desktop app. If a phone loses the answer, check the pipeline before trying again.
+Remote browsers can inspect project pipelines and logs. Starting, retrying and canceling from a paired phone requires an up-to-date desktop app. A retry can repeat a deployment if the pipeline contains one. If a phone loses the answer, check the pipeline before trying again.
 
 ### Share a failed job with an agent
 

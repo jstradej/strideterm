@@ -28,6 +28,11 @@
           :style="{ background: statusColor(gitStatus) }"
           :aria-label="statusLabel(gitStatus)"
         ></span>
+        <FileActionsButton
+          v-if="appStore.isMobileSession?.()"
+          :name="entry.name"
+          @open="$emit('contextmenu', $event)"
+        />
       </span>
       <span class="fli__col fli__col--size">{{ entry.kind === "directory" ? "" : formatSize(entry.size) }}</span>
       <span class="fli__col fli__col--modified">{{ formatDate(entry.modifiedAt) }}</span>
@@ -46,11 +51,18 @@
         </span>
       </span>
       <span class="fli__grid-name">{{ entry.name }}</span>
+      <FileActionsButton
+        v-if="appStore.isMobileSession?.()"
+        class="fli__grid-actions"
+        :name="entry.name"
+        @open="$emit('contextmenu', $event)"
+      />
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
+import FileActionsButton from "./FileActionsButton.vue";
 import { computed, inject, ref } from "vue";
 import { useFileManagerStore } from "../../../stores/file-manager.js";
 import { useAppStore } from "../../../stores/app.js";
@@ -258,6 +270,12 @@ async function onDrop() {
   text-align: center;
   gap: 4px;
   position: relative;
+}
+
+.fli__grid-actions {
+  position: absolute;
+  top: 0;
+  right: 0;
 }
 
 .fli--grid:hover {

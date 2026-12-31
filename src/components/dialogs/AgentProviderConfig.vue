@@ -31,7 +31,7 @@
           <CustomSelect v-model="effort" :options="effortOptions" />
         </label>
       </div>
-      <label class="checkbox-inline" :title="skipPermissionsTitle">
+      <label v-if="!lockPermissions" class="checkbox-inline" :title="skipPermissionsTitle">
         <input v-model="skipPermissions" type="checkbox" />
         <span>Skip permission prompts (dangerous)</span>
       </label>
@@ -56,6 +56,7 @@ interface Props {
   commandOverride: boolean;
   /** No "Advanced: custom command" switch: the provider picker is the only way to set the agent. */
   compact?: boolean;
+  lockPermissions?: boolean;
   providerOptions: Array<{ value: string; label: string; disabled?: boolean }>;
 }
 
@@ -113,7 +114,8 @@ const providerId = computed({
       providerId: v,
       model: suggested ? suggested.id : props.provider.model,
       effort: suggested?.suggestedEffort ?? "",
-      skipPermissions: p ? (p.defaultSkipPermissions ?? false) : props.provider.skipPermissions,
+      skipPermissions:
+        p && !props.lockPermissions ? (p.defaultSkipPermissions ?? false) : props.provider.skipPermissions,
     });
     emit("commit");
   },

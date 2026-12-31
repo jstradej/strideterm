@@ -42,7 +42,8 @@ export const CAPABILITY_OPTIONS: Array<{ id: MobileCapability; label: string; ti
   {
     id: "task.control",
     label: "Control tasks",
-    title: "Pause, resume, edit the description, re-send the last instruction, and send a task back with feedback.",
+    title:
+      "Pause or resume tasks, edit descriptions, resend instructions and give feedback. Change agents and maximum rounds on idle tasks.",
   },
   {
     id: "task.destructive",
@@ -58,7 +59,7 @@ export const CAPABILITY_OPTIONS: Array<{ id: MobileCapability; label: string; ti
     id: "remote.webSession",
     label: "Open the remote UI",
     title:
-      "Open the remote web UI in a WebView for the profiles this device may use, including their terminals (a shell on this computer under your account) and files. It does not include this app's administration: tokens, tunnels, integrations and settings.",
+      "Use a shell under your account, manage workspace files and run CI for permitted profiles. The phone can also start, stop and restart Docker containers and Compose groups, view agent hook status, and change Git preferences, tab templates and notifications on this computer.",
   },
 ];
 

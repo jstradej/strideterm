@@ -26,7 +26,7 @@ vi.mock("../../stores/app.js", async () => {
       isMobileSession: () => client.mobile,
       get payload() {
         return {
-          meta: { capabilities: { mobileRepositoryActions: client.capable } },
+          meta: { capabilities: { mobileRepositoryActions: client.capable, mobileCiDispatch: client.capable } },
           operations: { running: [], lastResults: operations.lastResults.value },
         };
       },
@@ -602,8 +602,45 @@ test.each(clients)("offers rerun to %s only where the desktop answers it", async
   Object.assign(client, who);
   const wrapper = await openFailedRun();
   expect(wrapper.findAll("button").some((button) => button.text() === "Rerun failed jobs")).toBe(offered);
-  // Starting a workflow stays on the desktop.
-  expect(wrapper.findComponent(GitHubActionsDispatch).exists()).toBe(false);
+  (wrapper.vm as unknown as { workflowId: number }).workflowId = 16;
+  await flushPromises();
+  expect(wrapper.findComponent(GitHubActionsDispatch).exists()).toBe(offered);
+  wrapper.unmount();
+});
+
+test("a phone previews a workflow, confirms it, and receives its final result from the host", async () => {
+  Object.assign(client, { remote: true, mobile: true, capable: true });
+  const wrapper = await openFailedRun();
+  (wrapper.vm as unknown as { workflowId: number }).workflowId = 16;
+  await flushPromises();
+  const dispatch = wrapper.getComponent(GitHubActionsDispatch);
+  api.runGitHubActionsCommand
+    .mockResolvedValueOnce({
+      kind: "preview",
+      confirmation: "35cffc7e-e134-41f0-bf33-3c941fb4529f",
+      target: {
+        action: "dispatch",
+        repository: "acme/widgets",
+        workflowId: 16,
+        workflow: "CI",
+        inputNames: [],
+        ref: "refs/heads/main",
+        actionsUrl: "https://github.com/acme/widgets/actions",
+      },
+    })
+    .mockResolvedValueOnce({ kind: "pending", operationId: "start-workflow" });
+  await dispatch.get("button").trigger("click");
+  await dispatch.get("input").setValue("main");
+  await dispatch.get("form").trigger("submit");
+  await flushPromises();
+  expect(dispatch.text()).toContain("Confirm workflow run");
+  await dispatch.get("form").trigger("submit");
+  await flushPromises();
+  expect(dispatch.text()).toContain("Waiting for GitHub");
+  operations.lastResults.value = [{ operationId: "start-workflow", result: { kind: "accepted", runId: 123 } }];
+  await flushPromises();
+  expect(dispatch.text()).toContain("GitHub accepted the workflow run");
+  expect(dispatch.get("a").attributes("href")).toBe("https://github.com/acme/widgets/actions/runs/123");
   wrapper.unmount();
 });
 

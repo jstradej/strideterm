@@ -735,9 +735,7 @@ export function createGitHubHandlers(ctx: GitHubHandlerCtx) {
       const request = gitHubActionsCommandSchema.parse(payload);
       const profileId = getViewerProfileId(windowId);
       const operations = ctx.operations;
-      // A phone may rerun or cancel an existing run; starting a workflow stays on the desktop.
       if (source === "mobile") {
-        if (request.action === "dispatch") throw new Error("Start GitHub workflows from the desktop.");
         if (!windowId?.startsWith("remote:") || !profileId || !operations) {
           throw new Error("Changing an Actions run from a phone requires a mobile session bound to a profile.");
         }

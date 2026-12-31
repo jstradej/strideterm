@@ -353,6 +353,7 @@ export const MOBILE_AUDITED_FILE_OPS: Record<string, MobileFileAuditDescriber> =
   read: (b, q) => `path=${q(b.relativePath)}`,
   // One row per block; the offset tells a whole download from a single block.
   "read-chunk": (b, q) => `path=${q(b.relativePath)} offset=${Number.isSafeInteger(b.offset) ? b.offset : "?"}`,
+  upload: (b, q) => `action=${q(b.action)} path=${q(b.parentPath)} name=${q(b.name)}`,
   write: (b, q) => `path=${q(b.relativePath)}`,
   "create-file": (b, q) => `path=${q(b.parentPath)} name=${q(b.name)}`,
   "create-dir": (b, q) => `path=${q(b.parentPath)} name=${q(b.name)}`,

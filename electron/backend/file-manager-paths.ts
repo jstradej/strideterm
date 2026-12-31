@@ -225,10 +225,24 @@ export async function assertRealPathInside(rootPath: string, absoluteTarget: str
     // canonicalise away.
     realRoot = root;
   }
+  // Remote clients may choose a subfolder as rootPath. If that subfolder is
+  // itself a symlink, its resolved location must still be in the caller's profile.
+  if (callerProfile.getStore() && !(await isCanonicalPathAllowed(realRoot))) {
+    throw new Error("Symlink escape blocked");
+  }
   let realTarget: string;
   try {
     realTarget = await fs.realpath(absoluteTarget);
   } catch {
+    // A dangling link is not a missing file. Opening it for writing would
+    // create its target, which we could not canonicalise above.
+    if (callerProfile.getStore()) {
+      const leaf = await fs.lstat(absoluteTarget).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+        return undefined;
+      });
+      if (leaf?.isSymbolicLink()) throw new Error("Symlink escape blocked");
+    }
     // Target missing — walk up to the deepest existing ancestor and
     // realpath that. Anything below it is a path the caller is about
     // to create, which can't itself be a symlink yet.

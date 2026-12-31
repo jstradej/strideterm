@@ -101,7 +101,12 @@
               :connections="liveSettings.integrations?.registry?.connections"
             />
           </div>
-          <SettingsAgentHooksTab v-else-if="activeTab === 'agents'" :api="api" :hook-settings="hookSettings" />
+          <SettingsAgentHooksTab
+            v-else-if="activeTab === 'agents'"
+            :api="api"
+            :hook-settings="hookSettings"
+            :read-only="mobileSession"
+          />
           <SettingsDiagnosticsTab v-else-if="activeTab === 'diagnostics'" :hook-settings="hookSettings" />
           <div v-else-if="activeTab === 'automations'" class="settings-fields">
             <section class="automation-settings">
@@ -361,7 +366,7 @@ const pages = computed(() =>
   ),
 );
 const sectionOptions = computed(() => pages.value.map(({ id, label }) => ({ value: id, label })));
-const initialPage = mobileSession && props.initialTab === "agents" ? "automations" : props.initialTab;
+const initialPage = props.initialTab;
 const activePage = ref(pages.value.some((page) => page.id === initialPage) ? initialPage : "general");
 const activeSection = computed(() => pages.value.find((page) => page.id === activePage.value)!);
 const activeTab = computed(() => activeSection.value.section);

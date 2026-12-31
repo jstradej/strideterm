@@ -128,6 +128,8 @@ export function createRuntimePayload(ctx: RuntimePayloadCtx) {
           mobileGitLabIssueCreate: true,
           mobileGitHubIssueCreate: true,
           mobileRepositoryActions: true,
+          mobileCiDispatch: true,
+          mobileTaskSettings: true,
           issueDevelopment: true,
           worktreeAgent: true,
           mobileGitHubIssueComments: true,

@@ -86,19 +86,19 @@ const MOBILE_ROUTE_CLASSIFICATION: Record<string, MobileRouteClass> = {
   "/api/azure/verify-connection": "deny",
   "/api/claude-hook/configure": "deny",
   "/api/claude-hook/remove": "deny",
-  "/api/claude-hook/status": "deny",
+  "/api/claude-hook/status": "guarded",
   "/api/claude-hook/test": "deny",
   "/api/codex-hook/configure": "deny",
   "/api/codex-hook/remove": "deny",
-  "/api/codex-hook/status": "deny",
+  "/api/codex-hook/status": "guarded",
   "/api/codex-hook/test": "deny",
   "/api/copilot-hook/configure": "deny",
   "/api/copilot-hook/remove": "deny",
-  "/api/copilot-hook/status": "deny",
+  "/api/copilot-hook/status": "guarded",
   "/api/copilot-hook/test": "deny",
-  "/api/docker/action": "deny",
+  "/api/docker/action": "guarded",
   "/api/docker/builder/prune": "deny",
-  "/api/docker/compose-action": "deny",
+  "/api/docker/compose-action": "guarded",
   "/api/docker/image/prune": "deny",
   "/api/docker/image/pull": "deny",
   "/api/docker/image/remove": "deny",
@@ -110,25 +110,25 @@ const MOBILE_ROUTE_CLASSIFICATION: Record<string, MobileRouteClass> = {
   "/api/docker/shell/open": "deny",
   "/api/docker/volume/prune": "deny",
   "/api/docker/volume/remove": "deny",
-  "/api/file/copy": "deny",
-  "/api/file/create-file": "deny",
-  "/api/file/delete": "deny",
-  "/api/file/git-ignore": "deny",
-  "/api/file/move": "deny",
-  "/api/file/rename": "deny",
-  "/api/file/upload": "deny",
-  "/api/file/write": "deny",
+  "/api/file/copy": "guarded",
+  "/api/file/create-file": "guarded",
+  "/api/file/delete": "guarded",
+  "/api/file/git-ignore": "guarded",
+  "/api/file/move": "guarded",
+  "/api/file/rename": "guarded",
+  "/api/file/upload": "guarded",
+  "/api/file/write": "guarded",
   "/api/ssh-file/realpath": "guarded",
   "/api/ssh-file/list": "guarded",
   "/api/ssh-file/mkdir": "guarded",
   "/api/ssh-file/rename": "guarded",
   "/api/ssh-file/delete": "guarded",
   "/api/ssh-file/upload": "guarded",
-  "/api/ssh-file/download": "deny",
+  "/api/ssh-file/download": "guarded",
   "/api/ssh-file/transfer-cancel": "guarded",
   "/api/gemini-hook/configure": "deny",
   "/api/gemini-hook/remove": "deny",
-  "/api/gemini-hook/status": "deny",
+  "/api/gemini-hook/status": "guarded",
   "/api/gemini-hook/test": "deny",
   "/api/github/delete-connection": "deny",
   "/api/github/save-connection": "deny",
@@ -138,14 +138,14 @@ const MOBILE_ROUTE_CLASSIFICATION: Record<string, MobileRouteClass> = {
   "/api/gitlab/verify-connection": "deny",
   "/api/opencode-hook/configure": "deny",
   "/api/opencode-hook/remove": "deny",
-  "/api/opencode-hook/status": "deny",
+  "/api/opencode-hook/status": "guarded",
   "/api/opencode-hook/test": "deny",
   "/api/profile/delete": "deny",
   "/api/profile/save": "deny",
   "/api/remote/token/regenerate": "deny",
   "/api/session/activate": "deny",
   "/api/session/activate-in-window": "deny",
-  "/api/settings/update": "deny",
+  "/api/settings/update": "guarded",
   "/api/task/reject-verdict": "guarded",
   "/api/task/resend-instruction": "guarded",
   "/api/telegram/delete-connection": "deny",
@@ -386,6 +386,7 @@ const MOBILE_ROUTE_CLASSIFICATION: Record<string, MobileRouteClass> = {
   "/api/github/pull-requests/follow": "guarded",
   "/api/gitlab/issues/update": "guarded",
   "/api/gitlab/issues/status": "guarded",
+  "/api/gitlab/project-pipelines/run": "guarded",
   "/api/gitlab/project-pipelines/retry": "guarded",
   "/api/gitlab/project-pipelines/cancel": "guarded",
   "/api/gitlab/merge-requests/follow": "guarded",
@@ -473,6 +474,7 @@ const MOBILE_ROUTE_CLASSIFICATION: Record<string, MobileRouteClass> = {
   "/api/task/start": "guarded",
   "/api/task/status": "guarded",
   "/api/task/stop": "guarded",
+  "/api/task/update-settings": "guarded",
   "/api/task/update-description": "guarded",
   "/api/terminal/replay": "guarded",
   "/api/workspace-grid/disable": "guarded",
@@ -541,15 +543,12 @@ describe("mobile session route policy", () => {
     "/api/codex-hook/configure",
     "/api/copilot-hook/configure",
     "/api/opencode-hook/configure",
-    "/api/docker/action",
-    "/api/docker/compose-action",
     "/api/docker/image/remove",
     "/api/docker/volume/prune",
     "/api/docker/open-session",
     "/api/docker/open-lazydocker",
     "/api/docker/shell/open",
     "/api/docker/shell/close",
-    "/api/settings/update",
     "/api/azure/save-connection",
     "/api/azure/delete-connection",
     "/api/github/save-connection",
@@ -558,14 +557,6 @@ describe("mobile session route policy", () => {
     "/api/gitlab/delete-connection",
     "/api/gitlab/verify-connection",
     "/api/session/activate",
-    "/api/file/write",
-    "/api/file/create-file",
-    "/api/file/rename",
-    "/api/file/delete",
-    "/api/file/move",
-    "/api/file/copy",
-    "/api/file/git-ignore",
-    "/api/ssh-file/download",
   ])("%s is never available to a mobile session", (route) => {
     expect(decide(route, { workspaceId: "ws-home" })).toMatchObject({ allow: false });
   });
@@ -586,23 +577,25 @@ describe("mobile session route policy", () => {
     }
   });
 
-  test("SSH file routes are guarded by the workspace named in the body; download is never available", () => {
-    for (const route of ["list", "mkdir", "rename", "delete", "upload", "realpath"]) {
-      expect(decide(`/api/ssh-file/${route}`, { workspaceId: "ws-home", panelId: "p" }), route).toEqual({
+  test("SSH file routes are guarded by the workspace named in the body", () => {
+    for (const route of ["list", "mkdir", "rename", "delete", "upload", "download", "realpath"]) {
+      expect(
+        decide(`/api/ssh-file/${route}`, { workspaceId: "ws-home", panelId: "p" }, ["remote.webSession"]),
+        route,
+      ).toEqual({
         allow: true,
       });
-      expect(decide(`/api/ssh-file/${route}`, { workspaceId: "ws-work", panelId: "p" }), route).toMatchObject({
+      expect(
+        decide(`/api/ssh-file/${route}`, { workspaceId: "ws-work", panelId: "p" }, ["remote.webSession"]),
+        route,
+      ).toMatchObject({
         allow: false,
         reason: "target-outside-profile",
       });
     }
-    expect(decide("/api/ssh-file/download", { workspaceId: "ws-home", panelId: "p" })).toMatchObject({
-      allow: false,
-      reason: "route-not-available-to-mobile",
-    });
   });
 
-  test("the docker family is denied except for routes that only look", () => {
+  test("Docker read routes stay available", () => {
     for (const route of [
       "/api/docker/refresh",
       "/api/docker/inspect",
@@ -620,7 +613,46 @@ describe("mobile session route policy", () => {
     expect(MOBILE_DENIED_PREFIXES).toContain("/api/docker/");
   });
 
-  test("settings/update only allows the exact remote terminal font-size preference", () => {
+  test.each(["/api/docker/action", "/api/docker/compose-action"])("only permits lifecycle actions at %s", (route) => {
+    for (const action of ["start", "stop", "restart"]) {
+      expect(decide(route, { action })).toMatchObject({ allow: false, reason: "capability-missing" });
+      expect(decide(route, { action }, ["remote.webSession"])).toEqual({ allow: true });
+    }
+    for (const action of ["remove", "down", "prune", "exec", "", undefined]) {
+      expect(decide(route, { action }, ["remote.webSession"])).toMatchObject({ allow: false });
+    }
+  });
+
+  test("permits hook status and only the host preferences shown on the phone", () => {
+    const grants = ["remote.webSession"];
+    for (const provider of ["claude", "codex", "gemini", "copilot", "opencode"]) {
+      expect(decide(`/api/${provider}-hook/status`, {}, grants)).toEqual({ allow: true });
+      for (const op of ["configure", "test", "remove"]) {
+        expect(decide(`/api/${provider}-hook/${op}`, {}, grants)).toMatchObject({ allow: false });
+      }
+    }
+    const route = "/api/settings/update";
+    const settings = {
+      terminalFontSizeRemote: 16,
+      git: { ui: { showAllActions: true, updateStrategy: "merge" } },
+      notifications: { agentTopic: true, alertCooldownMs: 0 },
+      tabTemplates: [{ id: "id", title: "Shell", command: "sh", icon: "s" }],
+      tabTemplatesBase: [],
+    };
+    expect(decide(route, { settings }, grants)).toEqual({ allow: true });
+    expect(decide(route, { settings })).toMatchObject({ allow: false });
+    for (const patch of [
+      { notifications: { autoApprovePermissions: true } },
+      { notifications: { agentHook: true } },
+      { git: { ui: { externalEditor: "bad" } } },
+      { tabTemplatesBase: [], tabTemplates: undefined },
+      { remoteAccess: { paused: false } },
+    ]) {
+      expect(decide(route, { settings: { ...settings, ...patch } }, grants)).toMatchObject({ allow: false });
+    }
+  });
+
+  test("terminal zoom stays available by itself, invalid or mixed unsafe patches fail", () => {
     expect(decide("/api/settings/update", { settings: { terminalFontSizeRemote: 14 } })).toEqual({ allow: true });
     expect(decide("/api/settings/update", { settings: { terminalFontSizeRemote: 8 } })).toEqual({ allow: true });
     expect(decide("/api/settings/update", { settings: { terminalFontSizeRemote: 32 } })).toEqual({ allow: true });

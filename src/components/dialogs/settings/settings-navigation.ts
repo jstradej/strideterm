@@ -73,6 +73,11 @@ const ssh = {
 };
 
 export function settingsGroups(api: Transport | undefined, mobileSession: boolean): Group[] {
+  const hostPreferences = [
+    { id: "git", label: "Git", title: "Choose which actions appear in the Git pane." },
+    { id: "templates", label: "Tab templates", title: "Reusable tab presets shown in the “New tab” menu." },
+    { id: "notifications", label: "Notifications", title: "Choose which events send alerts and when." },
+  ];
   const automationPages = api?.setAutomationsPaused ? [automations] : [];
   if (mobileSession)
     return [
@@ -86,7 +91,16 @@ export function settingsGroups(api: Transport | undefined, mobileSession: boolea
           },
         ],
       },
-      { label: "Host", tabs: [remoteTerminal, ...automationPages, about] },
+      {
+        label: "Host",
+        tabs: [
+          remoteTerminal,
+          ...hostPreferences,
+          { id: "agents", label: "Agent hooks", title: "Check installed hooks on the host." },
+          ...automationPages,
+          about,
+        ],
+      },
     ];
 
   const agents: Section[] = [];
@@ -120,9 +134,7 @@ export function settingsGroups(api: Transport | undefined, mobileSession: boolea
       tabs: [
         { id: "general", label: "Appearance", title: "Choose the app theme, color palette and sidebar sections." },
         api?.isRemote ? remoteTerminal : terminal,
-        { id: "git", label: "Git", title: "Choose which actions appear in the Git pane." },
-        { id: "templates", label: "Tab templates", title: "Reusable tab presets shown in the “New tab” menu." },
-        { id: "notifications", label: "Notifications", title: "Choose which events send alerts and when." },
+        ...hostPreferences,
       ],
     },
     { label: "Agents", tabs: agents },

@@ -71,7 +71,7 @@ describe("GitHub Actions failed-jobs rerun", () => {
           "remote:phone",
           "mobile",
         ),
-      ).rejects.toThrow("Start GitHub workflows from the desktop.");
+      ).resolves.toMatchObject({ kind: "preview", target: { action: "dispatch" } });
       submit.mockClear();
       prepareActionsCommand.mockClear();
       await rm(dir, { recursive: true, force: true });

@@ -657,9 +657,7 @@ const judgePermissionsLabel = computed(() =>
 // labels, never Worker/Judge, and adds three states standard tasks never see.
 const isAttached = computed(() => taskState.value?.mode === "attached");
 
-// The agents and round limit are edited on the Status tab of an idle standard task, from the desktop only: a
-// browser, phone or paired desktop has no way to change them. An automation re-applies its own definition on
-// every run, so its task is read-only here too.
+// An automation reapplies its own definition on every run, so its task is read-only here.
 const isAutomationTask = computed(() => {
   const parentId = taskState.value?.parentWorkspaceId;
   if (!parentId) return false;
@@ -667,14 +665,19 @@ const isAutomationTask = computed(() => {
     ?.appState?.workspaces || []) as Array<{ id: string; kind?: string }>;
   return workspaces.find((item) => item.id === parentId)?.kind === "automation";
 });
+const supportsTaskSettings = computed(
+  () =>
+    !store.isRemoteTransport ||
+    (store.isMobileSession?.() && store.payload?.meta?.capabilities?.mobileTaskSettings === true),
+);
 const canEditSettingsHere = computed(
-  () => !store.isRemoteTransport && typeof api?.updateTaskSettings === "function" && !isAutomationTask.value,
+  () => supportsTaskSettings.value && typeof api?.updateTaskSettings === "function" && !isAutomationTask.value,
 );
 const settingsEditable = computed(
   () => canEditSettingsHere.value && !isAttached.value && taskState.value?.state === "idle",
 );
 const settingsLockedHint = computed(() => {
-  if (isAttached.value || store.isRemoteTransport) return "";
+  if (isAttached.value || !supportsTaskSettings.value) return "";
   if (isAutomationTask.value) return "Run by an automation: change its agents in the automation.";
   return ["paused", "completed", "failed"].includes(taskState.value?.state)
     ? "Reset the task to change the agents or max rounds."

@@ -1114,6 +1114,7 @@ describe("GitLab repository actions from a paired phone", () => {
     const gitlab = {
       updateGitLabIssue: vi.fn(async () => ({})),
       setGitLabIssueStatus: vi.fn(async () => ({})),
+      runProjectPipeline: vi.fn(async () => ({ pipeline: { id: 10 } })),
       retryProjectPipeline: vi.fn(async () => ({ pipeline: { id: 9 } })),
       cancelProjectPipeline: vi.fn(async () => ({ pipeline: { id: 9 } })),
       withAuditConnection: (_id: string, _user: boolean, run: () => unknown) => run(),
@@ -1136,13 +1137,19 @@ describe("GitLab repository actions from a paired phone", () => {
         handlers.updateGitLabIssue({ ...issue, title: "New" }, windowId, source),
       status: (windowId: string, source?: "mobile") =>
         handlers.setGitLabIssueStatus({ ...issue, action: "close" }, windowId, source),
+      run: (windowId: string, source?: "mobile") =>
+        handlers.runGitLabProjectPipeline(
+          { connectionId: "gl-1", projectId: 42, ref: "main", refKind: "branch", expectedSha: "a".repeat(40) },
+          windowId,
+          source,
+        ),
       retry: (windowId: string, source?: "mobile") => handlers.retryGitLabProjectPipeline(pipeline, windowId, source),
       cancel: (windowId: string, source?: "mobile") => handlers.cancelGitLabProjectPipeline(pipeline, windowId, source),
     };
     return { handlers, gitlab, calls };
   }
 
-  test.each(["update", "status", "retry", "cancel"] as const)(
+  test.each(["update", "status", "run", "retry", "cancel"] as const)(
     "%s is refused without the phone route or a profile and runs with both",
     async (name) => {
       await expect(makeHandlers("p1").calls[name]("remote:p1")).rejects.toThrow(/desktop/);

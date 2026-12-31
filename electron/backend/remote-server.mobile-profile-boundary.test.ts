@@ -494,6 +494,29 @@ test("a phone can send feedback and resend instructions only for its own tasks w
   }
 });
 
+test("only a paired phone with task control can edit its own idle task settings", async () => {
+  const f = await startFixture();
+  const cookie = await f.mobileCookie();
+  const route = "/api/task/update-settings";
+  const workerProvider = { providerId: "codex", model: "" };
+  const body = { workspaceId: "ws-home", workerProvider, maxRounds: 6 };
+  const capabilities: string[] = [];
+  f.runtime.getMobileAttachmentContext = () => ({ device: { capabilities } });
+  expect((await post(f, route, cookie, body)).status).toBe(403);
+  capabilities.push("task.control");
+  expect((await post(f, route, "", body, tokenClient("tasks-browser", "home"))).status).toBe(403);
+  expect((await post(f, route, cookie, { ...body, workspaceId: "ws-work" })).status).toBe(403);
+  for (const extra of [{ skipPermissions: true }, { extra: { flag: true } }]) {
+    expect((await post(f, route, cookie, { ...body, workerProvider: { ...workerProvider, ...extra } })).status).toBe(
+      400,
+    );
+  }
+  expect((await post(f, route, cookie, { ...body, maxRounds: 0 })).status).toBe(400);
+  expect(f.called("updateTaskSettings")).toHaveLength(0);
+  expect((await post(f, route, cookie, body)).status).toBe(200);
+  expect(f.called("updateTaskSettings")[0].args).toEqual(["ws-home", body, `remote:${cookie.split("=")[1]}`]);
+});
+
 test("mobile GitHub job logs and check details use the phone's viewer", async () => {
   const f = await startFixture();
   const cookie = await f.mobileCookie();
@@ -608,9 +631,6 @@ describe("routes a mobile session may not call", () => {
     ["/api/gitlab/delete-connection", "deleteGitLabConnection", { connectionId: "gl-home" }],
     ["/api/gitlab/verify-connection", "verifyGitLabConnection", { connection: { hostUrl: "https://gitlab.example" } }],
     ["/api/session/activate", "activateSession", { sessionId: "ws-home:a" }],
-    ["/api/file/upload", "", { action: "begin", rootPath: "/home-root", parentPath: "", name: "x", size: 1 }],
-    ["/api/file/write", "", { rootPath: "/home-root", relativePath: "x", content: "y" }],
-    ["/api/file/delete", "", { rootPath: "/home-root", relativePath: "x" }],
   ];
 
   test.each(DENIED)("POST %s answers 403 and never reaches the runtime", async (route, method) => {
@@ -633,7 +653,7 @@ describe("routes a mobile session may not call", () => {
     expect(f.called("regenerateRemoteToken")).toHaveLength(1);
   });
 
-  test("settings/update: a phone may persist only its remote terminal font size", async () => {
+  test("settings/update without a web session grant allows only terminal zoom", async () => {
     const f = await startFixture();
     const cookie = await f.mobileCookie();
     const allowed = await post(f, "/api/settings/update", cookie, {
@@ -652,6 +672,49 @@ describe("routes a mobile session may not call", () => {
       expect((await post(f, "/api/settings/update", cookie, body)).status).toBe(403);
     }
     expect(f.called("updateSettings")).toHaveLength(1);
+  });
+
+  test("a phone can start, stop and restart containers and Compose groups with the web session grant", async () => {
+    const f = await startFixture();
+    const cookie = await f.mobileCookie();
+    f.runtime.getMobileAttachmentContext = () => ({ device: { capabilities: ["remote.webSession"] } });
+    const target = { backendId: "local", contextName: "default" };
+    for (const action of ["start", "stop", "restart", "remove"]) {
+      const expected = action === "remove" ? 403 : 200;
+      expect((await post(f, "/api/docker/action", cookie, { ...target, action, containerId: "web" })).status).toBe(
+        expected,
+      );
+      expect(
+        (await post(f, "/api/docker/compose-action", cookie, { ...target, action, projectName: "project" })).status,
+      ).toBe(expected);
+    }
+    for (const method of ["dockerAction", "dockerComposeAction"]) {
+      expect(f.called(method).map((call) => call.args[0])).toEqual(["start", "stop", "restart"]);
+    }
+  });
+
+  test("a paired phone can update the exposed host settings and see hook status", async () => {
+    const f = await startFixture();
+    const cookie = await f.mobileCookie();
+    f.runtime.getMobileAttachmentContext = () => ({ device: { capabilities: ["remote.webSession"] } });
+    const settings = {
+      git: { ui: { showAllActions: true } },
+      notifications: { agentTopic: false },
+      tabTemplates: [{ id: "shell", title: "Shell", command: "sh", icon: "s" }],
+      tabTemplatesBase: [],
+    };
+    expect((await post(f, "/api/settings/update", cookie, { settings })).status).toBe(200);
+    expect(f.called("updateSettings")[0].args[0]).toEqual(settings);
+    expect(
+      (
+        await post(f, "/api/settings/update", cookie, {
+          settings: { ...settings, notifications: { autoApprovePermissions: true } },
+        })
+      ).status,
+    ).toBe(403);
+    expect((await post(f, "/api/claude-hook/status", cookie, {})).status).toBe(200);
+    expect(f.called("getClaudeHookStatus")).toHaveLength(1);
+    expect((await post(f, "/api/claude-hook/configure", cookie, {})).status).toBe(403);
   });
 
   test("a target of another profile is refused on routes that are otherwise allowed", async () => {
@@ -756,21 +819,53 @@ describe("file roots follow the caller's profile", () => {
     }
   });
 
-  test("a mobile session cannot write or delete files at all, in its own profile either", async () => {
-    const { dir, homeRoot } = await withRoots();
+  test("a paired phone can manage files only within the granted profile", async () => {
+    const { dir, homeRoot, workRoot } = await withRoots();
     try {
       const f = await startFixture();
       const cookie = await f.mobileCookie();
-      const write = await post(f, "/api/file/write", cookie, {
-        rootPath: homeRoot,
-        relativePath: "note.txt",
-        content: "overwritten",
-      });
-      expect(write.status).toBe(403);
-      expect(await fs.readFile(path.join(homeRoot, "note.txt"), "utf8")).toBe("home note");
-      const del = await post(f, "/api/file/delete", cookie, { rootPath: homeRoot, relativePath: "note.txt" });
-      expect(del.status).toBe(403);
-      await expect(fs.stat(path.join(homeRoot, "note.txt"))).resolves.toBeTruthy();
+      const capabilities: string[] = [];
+      f.runtime.getMobileAttachmentContext = () => ({ device: { capabilities } });
+      const file = (op: string, body: Record<string, unknown>) =>
+        post(f, "/api/file/" + op, cookie, { rootPath: homeRoot, ...body });
+      const note = { relativePath: "note.txt", content: "changed" };
+      expect((await file("write", note)).status).toBe(403);
+      capabilities.push("remote.webSession");
+      expect((await file("write", { ...note, expectedMtimeMs: 1 })).status).toBe(409);
+      expect((await file("write", note)).status).toBe(200);
+      expect(await fs.readFile(path.join(homeRoot, "note.txt"), "utf8")).toBe("changed");
+      expect((await file("create-file", { parentPath: "", name: "bad/name" })).status).toBe(400);
+      expect((await file("create-file", { parentPath: "", name: "empty.txt" })).status).toBe(200);
+      expect((await file("rename", { relativePath: "empty.txt", newName: "new.txt" })).status).toBe(200);
+      expect((await file("copy", { fromPath: "note.txt", toPath: "copy.txt" })).status).toBe(200);
+      expect((await file("move", { fromPath: "copy.txt", toPath: "moved.txt" })).status).toBe(200);
+      expect((await file("git-ignore", { relativePath: "moved.txt" })).status).toBe(200);
+      expect(await fs.readFile(path.join(homeRoot, ".gitignore"), "utf8")).toBe("/moved.txt\n");
+      expect((await file("delete", { relativePath: "new.txt" })).status).toBe(200);
+      await fs.mkdir(path.join(homeRoot, "folder"));
+      const begin = await file("upload", { action: "begin", parentPath: "folder", name: "mobile.txt", size: 5 });
+      expect(begin.status).toBe(200);
+      const { transferId } = (await begin.json()) as { transferId: string };
+      expect((await file("upload", { action: "chunk", transferId, offset: 0, data: "aGVsbG8=" })).status).toBe(200);
+      expect((await file("upload", { action: "finish", transferId })).status).toBe(200);
+      expect(await fs.readFile(path.join(homeRoot, "folder", "mobile.txt"), "utf8")).toBe("hello");
+      expect(JSON.stringify(f.called("recordMobileSessionAudit"))).not.toContain("aGVsbG8=");
+      expect((await file("delete", { relativePath: "." })).ok).toBe(false);
+      expect((await file("delete", { rootPath: workRoot, relativePath: "secret.txt" })).status).toBe(403);
+      expect((await file("write", { ...note, relativePath: "../work/secret.txt" })).ok).toBe(false);
+      const link = path.join(homeRoot, "link");
+      await fs.symlink(workRoot, link, "junction");
+      expect((await file("write", { ...note, rootPath: link, relativePath: "secret.txt" })).ok).toBe(false);
+      expect((await file("delete", { relativePath: "link/secret.txt" })).ok).toBe(false);
+      if (process.platform !== "win32") {
+        await fs.unlink(path.join(homeRoot, ".gitignore"));
+        await fs.symlink(path.join(workRoot, "secret.txt"), path.join(homeRoot, ".gitignore"));
+        expect((await file("git-ignore", { relativePath: "note.txt" })).ok).toBe(false);
+        await fs.symlink(path.join(workRoot, "new.txt"), path.join(homeRoot, "missing.txt"));
+        expect((await file("write", { ...note, relativePath: "missing.txt" })).ok).toBe(false);
+        expect(await fs.readdir(workRoot)).toEqual(["secret.txt"]);
+      }
+      expect(await fs.readFile(path.join(workRoot, "secret.txt"), "utf8")).toBe("work secret");
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }
@@ -1190,6 +1285,16 @@ test.each<[string, string, Record<string, unknown>]>([
   ],
   ["/api/gitlab/issues/update", "updateGitLabIssue", { ...gitLabIssue, title: "Changed" }],
   ["/api/gitlab/issues/status", "setGitLabIssueStatus", { ...gitLabIssue, action: "close" }],
+  [
+    "/api/github/actions-command",
+    "runGitHubActionsCommand",
+    { connectionId: "gh-home", repository: "acme/widgets", action: "dispatch", workflowId: 5, ref: "main", inputs: {} },
+  ],
+  [
+    "/api/gitlab/project-pipelines/run",
+    "runGitLabProjectPipeline",
+    { connectionId: "gl-home", projectId: 42, ref: "main", refKind: "branch", expectedSha: "a".repeat(40) },
+  ],
   ["/api/gitlab/project-pipelines/retry", "retryGitLabProjectPipeline", gitLabPipeline],
   ["/api/gitlab/project-pipelines/cancel", "cancelGitLabProjectPipeline", gitLabPipeline],
   [
@@ -1208,21 +1313,4 @@ test.each<[string, string, Record<string, unknown>]>([
   expect((await post(f, route, cookie, request)).status).toBe(200);
   const viewerId = `remote:${cookie.split("=")[1]}`;
   expect(f.called(method).map((call) => call.args.slice(1))).toEqual([[viewerId, "mobile"]]);
-});
-
-test("a phone cannot start a workflow", async () => {
-  const f = await startFixture();
-  const cookie = await f.mobileCookie();
-  const dispatch = {
-    connectionId: "gh-home",
-    repository: "acme/widgets",
-    action: "dispatch",
-    workflowId: 5,
-    ref: "main",
-    refType: "branch",
-    expectedHeadSha: "a".repeat(40),
-    inputs: {},
-  };
-  expect((await post(f, "/api/github/actions-command", cookie, dispatch)).status).toBe(400);
-  expect(f.called("runGitHubActionsCommand")).toEqual([]);
 });

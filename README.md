@@ -199,7 +199,7 @@ Preferences save as you edit. **Saved** appears briefly after a successful chang
 
 To add a [GitHub](docs/github-pr-review.md#connect-github), [GitLab](docs/gitlab-mr-review.md#connect-gitlab), [Gitea](docs/gitea-pr-review.md#connect-gitea) or [Azure DevOps](docs/azure-devops-review.md#connect-azure-devops) connection, choose the provider under **Settings → Integrations** and select **Add connection**. You can also manage connections in the provider's workspace. To change a stored token, open **Settings → Credentials** and choose **Change** on the matching entry.
 
-On a paired phone, the section picker includes Appearance, Terminal, About, and Automations when supported by the host. Appearance applies to that WebView. Browsers and phones connected to the same desktop share its remote terminal font size.
+On a paired phone, **Appearance** applies to that WebView. **Git**, **Tab templates** and **Notifications** change settings on the host. **Agent hooks** shows the installation status of each provider. Configure hooks on the desktop. The picker also includes **Terminal**, **About** and, when supported, **Automations**. Browsers and phones connected to the same desktop share its remote terminal font size.
 
 For GitHub builds, strIDEterm checks for new releases on startup and shows a sidebar notification when one is available.
 
@@ -349,9 +349,9 @@ On macOS, **⌘↑** goes up, **⌘↓** opens the current item and **⌘Y** tog
 
 Right-click the empty area of either panel to create a file or folder, paste, upload, open a terminal or refresh that folder.
 
-On a paired phone, open the destination in **Files** or **Commander**, tap the folder icon with a plus sign, enter a single folder name and tap **Create**. The new folder appears in the current workspace. Existing files and folders stay intact.
+On a paired phone, open **Files** or **Commander** to create, edit, rename, copy, move or delete items in a workspace. Tap **⋯** beside an item to open its menu. **Add to .gitignore** ignores the selected path. In **Files**, choose **Upload files here…** in a folder menu to select files on the phone. Choose **Save to phone…** in a file menu to save a copy with the system picker. Android streams files up to 1 GiB. On iOS the picker holds the file in memory, so the limit is 64 MiB. Both transfers require an up-to-date phone app and desktop.
 
-In Files or Commander, click **Upload** to choose files, or drop files from your computer onto a folder or panel. The picker uses the active folder. Each file can be up to 1 GiB. Uploads require a destination that supports hard links and leave existing names untouched. Folder uploads and uploads from paired mobile sessions are unavailable.
+In Files or Commander, click **Upload** to choose files, or drop files from your computer onto a folder or panel. The picker uses the active folder. Each file can be up to 1 GiB. Uploads require a destination that supports hard links and leave existing names untouched. Choose individual files when uploading a folder’s contents.
 
 Both panels start in the current workspace. On a local desktop without workspace isolation, use **Backspace** or **..** at the top to request access to the parent folder. Confirm the folder in the native dialog to allow reading and changing its contents in this window. Select **Always allow this workspace to access the entire drive** to read and change files anywhere on that drive without further prompts when moving up. This applies across windows and restarts for the same workspace and profile. To revoke access, right-click empty space in Commander and choose **Forget folder access**. The other panel stays in place. **Ctrl+\\** returns the active panel to the workspace. Select **Local drive** in the panel source menu to request access to the drive root. This option is hidden for isolated or remote workspaces. Protected system paths stay blocked. Each keeps its own folder and filter. In a narrow window, switch with **Left** and **Right**. The arrow at the bottom shows the destination even when a preview or terminal covers the other panel.
 

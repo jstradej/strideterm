@@ -86,7 +86,6 @@
         </button>
       </template>
       <button
-        v-if="!isMobile"
         type="button"
         class="button button--sm"
         :disabled="!selectedEntries.length || !!busy"
@@ -196,7 +195,6 @@
       @click.stop
     >
       <button
-        v-if="!isMobile"
         type="button"
         role="menuitem"
         :disabled="!menuTargets.length"
@@ -557,7 +555,7 @@ function workspaceRoots(): string[] {
 }
 
 async function download(items: SshFileEntry[]): Promise<void> {
-  if (isMobile.value || !items.length || !path.value) return;
+  if (!items.length || !path.value) return;
   const remotePaths = items.map((entry) => joinRemote(path.value, entry.name));
   if (isRemote.value) {
     const roots = workspaceRoots();

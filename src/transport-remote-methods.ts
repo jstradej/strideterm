@@ -355,6 +355,8 @@ export function createRemoteMethods(ctx: RemoteMethodsCtx): Transport {
     resetTask: (payload) => fetchJson("/api/task/reset", payload),
     rejectTaskVerdict: (payload) => fetchJson("/api/task/reject-verdict", payload),
     resendTaskInstruction: (payload) => fetchJson("/api/task/resend-instruction", payload),
+    updateTaskSettings: (payload) =>
+      fetchJson("/api/task/update-settings", payload) as ReturnType<NonNullable<StridetermAPI["updateTaskSettings"]>>,
     updateTaskDescription: (payload) => fetchJson("/api/task/update-description", payload),
     resolveTaskRecovery: (decisions) =>
       fetchJson("/api/task-recovery/resolve", decisions) as Promise<RecoveryResult<StatePayload>>,
@@ -591,6 +593,10 @@ export function createRemoteMethods(ctx: RemoteMethodsCtx): Transport {
       fetchJson("/api/gitlab/issues/update", payload) as ReturnType<NonNullable<StridetermAPI["updateGitLabIssue"]>>,
     setGitLabIssueStatus: (payload) =>
       fetchJson("/api/gitlab/issues/status", payload) as ReturnType<NonNullable<StridetermAPI["setGitLabIssueStatus"]>>,
+    runGitLabProjectPipeline: (payload) =>
+      fetchJson("/api/gitlab/project-pipelines/run", payload) as ReturnType<
+        NonNullable<StridetermAPI["runGitLabProjectPipeline"]>
+      >,
     retryGitLabProjectPipeline: (payload) =>
       fetchJson("/api/gitlab/project-pipelines/retry", payload) as ReturnType<
         NonNullable<StridetermAPI["retryGitLabProjectPipeline"]>

@@ -121,8 +121,8 @@ and `currentPage` in the response. Add integration tests.
         checklist) or tweak the <strong>Judge</strong> instructions.
       </li>
       <li>
-        Optionally change the Worker or Judge agent (provider, model, effort, permissions) or the max rounds on the
-        <strong>Status</strong> tab. This is possible only while the task is idle, from the desktop app.
+        While the task is idle, use <strong>Status</strong> on the desktop or a paired phone to change the Worker, Judge
+        or maximum rounds. Change permission settings on the desktop.
       </li>
       <li>
         Press <strong>Start</strong> to run the task again with your updated inputs. A changed agent is started fresh at

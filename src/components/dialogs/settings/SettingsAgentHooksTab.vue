@@ -1,6 +1,17 @@
 <template>
   <div class="settings-fields">
-    <div>
+    <template v-if="readOnly">
+      <div v-for="provider in hookSettings.providers" :key="provider.id">
+        <div class="hook-section-title">{{ provider.title }}</div>
+        <span class="hook-status-badge" :class="'hook-status--' + provider.status">
+          {{ hookSettings.statusLabels[provider.status] || provider.status }}
+        </span>
+        <small v-if="provider.missingHooks.length" class="settings-check__help"
+          >Missing hooks — {{ provider.missingHooks.join(", ") }}</small
+        >
+      </div>
+    </template>
+    <div v-else>
       <div
         class="settings-check"
         title="Enable the local HTTP listener that receives notification events from Claude Code, Gemini CLI, Codex CLI, and GitHub Copilot hooks. Required before you can Configure any provider below."
@@ -64,7 +75,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, onMounted } from "vue";
 import type { Transport } from "../../../transport.js";
 import SettingsHookProviderSection from "./SettingsHookProviderSection.vue";
 import type { AgentHookSettings } from "./useAgentHookSettings.js";
@@ -73,8 +84,13 @@ const form = useSettingsForm();
 
 const props = defineProps<{
   api?: Transport;
+  readOnly?: boolean;
   hookSettings: Pick<AgentHookSettings, "providers" | "hookTestFailLabel"> & { statusLabels: Record<string, string> };
 }>();
+onMounted(() => {
+  // Mobile does not start the desktop metrics poller. Fetch status only when the page is opened.
+  if (props.readOnly) for (const provider of props.hookSettings.providers) void provider.refresh();
+});
 const claudeHookStatus = computed(
   () => props.hookSettings.providers.find((p) => p.id === "claude")?.status || "unknown",
 );

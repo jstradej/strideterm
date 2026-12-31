@@ -817,8 +817,16 @@ export async function createMobileDirectory(rootPath: string, parentPath: string
   return { entry: { ...entry, relativePath: toRelative(rootPath, logicalTarget) } };
 }
 
+function childPath(rootPath: string, relativePath: string): string {
+  const target = safePath(rootPath, relativePath);
+  if (target === path.resolve(rootPath)) throw new ClientRequestError("Choose an item inside the workspace.");
+  return target;
+}
+
 export async function renameEntry(rootPath: string, relativePath: string, newName: string): Promise<EntryResult> {
-  const absOld = safePath(rootPath, relativePath);
+  const absOld = childPath(rootPath, relativePath);
+  if (!newName || newName === "." || newName === ".." || /[\\/]/.test(newName))
+    throw new ClientRequestError("Enter a single file or folder name.");
   const absNew = path.join(path.dirname(absOld), newName);
   safePath(rootPath, path.relative(path.resolve(rootPath), absNew));
   await assertRealPathInside(rootPath, absOld);
@@ -828,7 +836,7 @@ export async function renameEntry(rootPath: string, relativePath: string, newNam
 }
 
 export async function deleteEntry(rootPath: string, relativePath: string): Promise<{ ok: boolean }> {
-  const absTarget = safePath(rootPath, relativePath);
+  const absTarget = childPath(rootPath, relativePath);
   await assertRealPathInside(rootPath, absTarget);
   const stat = await fs.stat(absTarget);
   if (stat.isDirectory()) {
@@ -859,9 +867,12 @@ export async function addToGitignore(
     .replace(/\\/g, "/")
     .replace(/^(\.\/)+/, "")
     .replace(/^\/+|\/+$/g, "");
-  if (!normalized || normalized === ".") throw new Error("Cannot add the workspace root to .gitignore");
+  if (absTarget === path.resolve(rootPath) || !normalized || normalized === ".")
+    throw new Error("Cannot add the workspace root to .gitignore");
+  if (/[\r\n]/.test(normalized)) throw new ClientRequestError("Cannot ignore a path containing a line break.");
   const entry = `/${normalized}${isDirectory ? "/" : ""}`;
   const gitignorePath = path.join(path.resolve(rootPath), ".gitignore");
+  await assertRealPathInside(rootPath, gitignorePath);
   let existing = "";
   try {
     existing = await fs.readFile(gitignorePath, "utf8");
@@ -876,8 +887,8 @@ export async function addToGitignore(
 }
 
 export async function moveEntry(rootPath: string, fromPath: string, toPath: string): Promise<EntryResult> {
-  const absFrom = safePath(rootPath, fromPath);
-  const absTo = safePath(rootPath, toPath);
+  const absFrom = childPath(rootPath, fromPath);
+  const absTo = childPath(rootPath, toPath);
   await assertRealPathInside(rootPath, absFrom);
   await assertRealPathInside(rootPath, absTo);
   if (absFrom === absTo) {
@@ -891,8 +902,8 @@ export async function moveEntry(rootPath: string, fromPath: string, toPath: stri
 }
 
 export async function copyEntry(rootPath: string, fromPath: string, toPath: string): Promise<EntryResult> {
-  const absFrom = safePath(rootPath, fromPath);
-  let absTo = safePath(rootPath, toPath);
+  const absFrom = childPath(rootPath, fromPath);
+  let absTo = childPath(rootPath, toPath);
   await assertRealPathInside(rootPath, absFrom);
   // Same-directory paste (the GUI Ctrl+C → Ctrl+V) lands on the source's
   // own path or an existing sibling. Auto-rename to "<name> (copy).<ext>",

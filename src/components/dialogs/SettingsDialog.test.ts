@@ -348,6 +348,31 @@ describe("SettingsDialog — section navigation", () => {
     wrapper.unmount();
   });
 
+  test("a phone can inspect hook status without any installation or approval controls", async () => {
+    vi.spyOn(useAppStore(), "isMobileSession").mockReturnValue(true);
+    const getClaudeHookStatus = vi.fn().mockResolvedValue({ status: "configured" });
+    const wrapper = await mountAgentSettings(
+      { notifications: { agentHook: false } },
+      { isRemote: true, getClaudeHookStatus },
+    );
+    await flushPromises();
+    expect(getClaudeHookStatus).toHaveBeenCalledOnce();
+    expect(wrapper.findAll(".hook-status-badge")).toHaveLength(5);
+    expect(wrapper.get(".hook-status-badge").text()).toBe("Configured");
+    expect(wrapper.find(".settings-page-body input").exists()).toBe(false);
+    expect(wrapper.find(".settings-page-body button").exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  test("a phone saves only the Git preference it edits", async () => {
+    vi.spyOn(useAppStore(), "isMobileSession").mockReturnValue(true);
+    const wrapper = await mountDialog({}, { isRemote: true }, { initialTab: "git", mountGitTab: true });
+    await wrapper.get(".settings-page-body input[type=checkbox]").setValue(true);
+    await waitForSave();
+    expect(lastSavedPayload()).toEqual({ git: { ui: { showAllActions: true } } });
+    wrapper.unmount();
+  });
+
   test("phone appearance survives reopen and writes no host settings", async () => {
     vi.spyOn(useAppStore(), "isMobileSession").mockReturnValue(true);
     const hook = vi.fn();
@@ -358,6 +383,10 @@ describe("SettingsDialog — section navigation", () => {
     expect(wrapper.findAll(".settings-tab-btn").map((tab) => tab.text())).toEqual([
       "Appearance",
       "Terminal",
+      "Git",
+      "Tab templates",
+      "Notifications",
+      "Agent hooks",
       "Automations",
       "About",
     ]);

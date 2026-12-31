@@ -46,6 +46,7 @@
           v-model:provider="workerDraft"
           role="worker"
           compact
+          :lock-permissions="api?.isRemote"
           panel-command=""
           :command-override="false"
           :provider-options="providerOptions"
@@ -55,6 +56,7 @@
           v-model:provider="judgeDraft"
           role="judge"
           compact
+          :lock-permissions="api?.isRemote"
           panel-command=""
           :command-override="false"
           :provider-options="providerOptions"
@@ -335,7 +337,7 @@ const props = withDefaults(
     taskId?: string;
     workerProviderLabel?: string;
     judgeProviderLabel?: string;
-    /** The agents and round limit may be edited here: desktop only, standard idle task the user owns. */
+    /** The viewer may edit the agents and round limit of this idle standard task. */
     settingsEditable?: boolean;
     /** Why the settings cannot be changed any more, when that is worth saying. */
     settingsLockedHint?: string;
@@ -458,7 +460,10 @@ function commitAgent(role: "worker" | "judge") {
   );
   // The field shows its own error for an invalid id; nothing is saved until it is fixed.
   if (!isValidModelId(draft.model) || sameConfig(draft, stored)) return;
-  emit("update-settings", role === "worker" ? { workerProvider: { ...draft } } : { judgeProvider: { ...draft } });
+  const provider = api?.isRemote
+    ? { providerId: draft.providerId, model: draft.model, effort: draft.effort }
+    : { ...draft };
+  emit("update-settings", role === "worker" ? { workerProvider: provider } : { judgeProvider: provider });
 }
 function commitRounds() {
   if (!isValidRounds(roundsDraft.value) || roundsDraft.value === (props.taskState?.maxRounds || 10)) return;

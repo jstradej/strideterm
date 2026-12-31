@@ -36,6 +36,7 @@
       >
         {{ statusBadge(gitStatus) }}
       </span>
+      <FileActionsButton v-if="appStore.isMobileSession?.()" :name="node.entry.name" @open="showContextMenu" />
     </div>
     <div v-if="isExpanded && visibleChildren.length" class="tree-node__children">
       <FileTreeNode
@@ -53,6 +54,7 @@
 </template>
 
 <script setup lang="ts">
+import FileActionsButton from "./FileActionsButton.vue";
 import { computed, inject, ref } from "vue";
 import TreeEntryIcon from "../../shared/TreeEntryIcon.vue";
 import { useFileManagerStore } from "../../../stores/file-manager.js";

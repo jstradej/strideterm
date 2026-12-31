@@ -31,7 +31,7 @@ type HostRecord = NonNullable<ReturnType<SshManager["getHost"]>>;
 export interface SshFileCaller {
   /** A remote / mobile browser client rather than a desktop window. */
   remote: boolean;
-  /** A session minted from a paired phone: a subset of remote (never downloads to the desktop disk). */
+  /** A session minted from a paired phone: a subset of remote. */
   mobile: boolean;
   profileId: string;
   /** Desktop window id, or `remote:<sessionId>` for a remote client. */
@@ -297,7 +297,7 @@ export function createSshFileHandlers(ctx: SshFileHandlersCtx) {
       return { started: true, transferId };
     },
 
-    /** Starts a download to the desktop's disk. A mobile session may never write there. */
+    /** Starts a download to the desktop's disk. Remote destinations are confined to the profile's workspace roots. */
     async sshFileDownload(
       payload: unknown,
       viewerId?: string,
@@ -305,9 +305,6 @@ export function createSshFileHandlers(ctx: SshFileHandlersCtx) {
     ): Promise<SshFileTransferStarted> {
       const input = validateIpc(sshFileDownloadSchema, payload, "ssh-file:download");
       const caller = callerOf(viewerId, options.mobile === true);
-      if (caller.mobile) {
-        throw new SshFileError("denied-for-mobile", "A phone cannot download files to the desktop.");
-      }
       const resolved = resolve(input, caller);
       options.onResolved?.({ hostLabel: resolved.target.hostLabel });
       const { transferId } = await service.startTransfer({

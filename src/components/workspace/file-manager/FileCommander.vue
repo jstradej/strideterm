@@ -1432,8 +1432,7 @@ function panelProps(index: number) {
   const workspace = workspacePath.value;
   const outside = workspace && panel.path !== workspace && !panel.path.startsWith(workspace + "/");
   return {
-    canUpload:
-      !!store.rootPath && !store.uploadStatus && !panel.loading && !panel.error && !appStore.isMobileSession?.(),
+    canUpload: !!store.rootPath && !store.uploadStatus && !panel.loading && !panel.error,
     canDrop: dragging.value?.panel === source.value && panel === other.value && !panel.loading && !panel.error,
     canCompareWorktree: !panel.remote && !outside && worktreeTargets.value.length > 0,
     rows: rowsByPanel.value[index],

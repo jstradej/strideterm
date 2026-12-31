@@ -60,7 +60,7 @@ export const taskWorkspaceActionSchema = z.object({
 });
 export type TaskWorkspaceAction = z.infer<typeof taskWorkspaceActionSchema>;
 
-// Desktop-only (no remote route). `extra` is left out on purpose: it can carry `--mcp-config`, and the handler keeps
+// `extra` is left out on purpose: it can carry `--mcp-config`, and the handler keeps
 // whatever the task's stored config already holds.
 export const taskUpdateSettingsSchema = z.object({
   workspaceId: nonEmptyString,
@@ -68,6 +68,14 @@ export const taskUpdateSettingsSchema = z.object({
   judgeProvider: providerConfigSchema.omit({ extra: true }).optional(),
   maxRounds: z.number().int().min(1).max(100).optional(),
 });
+// A phone changes the agent, model and effort. Permission policy stays with the host.
+const mobileTaskProvider = providerConfigSchema.omit({ extra: true, skipPermissions: true }).strict().optional();
+export const mobileTaskUpdateSettingsSchema = taskUpdateSettingsSchema
+  .extend({
+    workerProvider: mobileTaskProvider,
+    judgeProvider: mobileTaskProvider,
+  })
+  .strict();
 export type TaskUpdateSettings = z.infer<typeof taskUpdateSettingsSchema>;
 
 export const taskRejectVerdictSchema = z.object({

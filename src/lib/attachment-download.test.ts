@@ -102,7 +102,7 @@ describe("canSaveHostFiles", () => {
     delete window.StridetermHost;
   });
 
-  it("is offered only in a remote window that reads file blocks, and not in the phone app", () => {
+  it("is offered only in a remote window that reads file blocks, and requires a native picker on a phone", () => {
     const fileReadChunk = vi.fn();
     expect(canSaveHostFiles({ isRemote: true, fileReadChunk } as never)).toBe(true);
     expect(canSaveHostFiles({ isRemote: false, fileReadChunk } as never)).toBe(false);
@@ -110,5 +110,6 @@ describe("canSaveHostFiles", () => {
     expect(canSaveHostFiles(null)).toBe(false);
     window.StridetermHost = { postMessage: vi.fn() };
     expect(canSaveHostFiles({ isRemote: true, fileReadChunk } as never)).toBe(false);
+    expect(canSaveHostFiles({ isRemote: true, fileReadChunk } as never, true)).toBe(true);
   });
 });

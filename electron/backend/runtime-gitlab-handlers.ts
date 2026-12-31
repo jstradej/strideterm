@@ -1061,8 +1061,9 @@ export function createGitLabHandlers(ctx: GitLabHandlerCtx) {
         ...(signal ? { signal } : {}),
       });
     },
-    async runGitLabProjectPipeline(payload: GitLabRunProjectPipeline, windowId?: string) {
-      if (windowId?.startsWith("remote:")) throw new Error("Start GitLab pipelines from the desktop.");
+    async runGitLabProjectPipeline(payload: GitLabRunProjectPipeline, windowId?: string, source?: "mobile") {
+      const phone = isPhoneWrite(windowId, source);
+      if (!phone && windowId?.startsWith("remote:")) throw new Error("Start GitLab pipelines from the desktop.");
       assertConnectionInCallerProfile(payload.connectionId, windowId);
       const ownerProfile = callerProfileOf(windowId);
       const assertCurrent = () => {
@@ -1071,6 +1072,12 @@ export function createGitLabHandlers(ctx: GitLabHandlerCtx) {
           throw new Error("The caller profile changed; retry the pipeline action.");
       };
       const result = await gitlab.runProjectPipeline(payload, { callerProfileId: ownerProfile, assertCurrent });
+      if (phone) {
+        void refreshGitLab().catch((error) =>
+          log.warn("GitLab pipeline started but inbox refresh failed", { err: error }),
+        );
+        return result;
+      }
       try {
         await refreshGitLab();
       } catch (error) {
