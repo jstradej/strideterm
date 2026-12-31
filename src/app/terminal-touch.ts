@@ -8,7 +8,7 @@ export interface TerminalTouchCtx {
   sessionId: string;
   touchClient: boolean;
   api: TerminalControllerApi;
-  shared: { capturedReports: string[] | null };
+  captureReports: (_run: () => void) => string;
   getOverlay: () => unknown;
   applyFontSize: (size: number) => void;
   onOverscrollRefresh?: () => void;
@@ -16,7 +16,7 @@ export interface TerminalTouchCtx {
 }
 
 export function attachTerminalTouch(ctx: TerminalTouchCtx) {
-  const { mount, term, sessionId, touchClient, api, shared } = ctx;
+  const { mount, term, sessionId, touchClient, api, captureReports } = ctx;
   const { getOverlay, applyFontSize, onOverscrollRefresh, onTextSelectionRequested } = ctx;
 
   // Touch scroll (1 finger) + pinch zoom (2 fingers).
@@ -236,18 +236,6 @@ export function attachTerminalTouch(ctx: TerminalTouchCtx) {
     if (!click) return;
     if (api.clickTerminal) api.clickTerminal(sessionId, click, arrival);
     else api.writeTerminal(sessionId, arrival + click);
-  }
-
-  /** What xterm reports to the app while `run` runs — kept back instead of sent. */
-  function captureReports(run: () => void): string {
-    const reports: string[] = [];
-    shared.capturedReports = reports;
-    try {
-      run();
-    } finally {
-      shared.capturedReports = null;
-    }
-    return reports.join("");
   }
 
   mount.addEventListener(

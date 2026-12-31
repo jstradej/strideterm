@@ -212,7 +212,43 @@ describe("TerminalPane jump to bottom", () => {
 });
 
 describe("TerminalAppScroll", () => {
-  it.each(["change", "pointercancel", "lostpointercapture", "blur", "unmount"])(
+  it("keeps fine control near the center and accelerates in both directions", async () => {
+    vi.useFakeTimers();
+    const scroll = vi.fn();
+    const wrapper = mount(TerminalAppScroll, { props: { onScrollApp: scroll } });
+    try {
+      const slider = wrapper.get("input");
+      for (const speed of [10, 50, -50, -100]) {
+        slider.element.value = String(speed);
+        await slider.trigger("input");
+        await slider.trigger("pointerup");
+      }
+      expect(scroll.mock.calls).toEqual([[-1], [-6], [6], [16]]);
+    } finally {
+      wrapper.unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it("accumulates fine wheel movement, resets on reversal and bounds large deltas", async () => {
+    const scroll = vi.fn();
+    const wrapper = mount(TerminalAppScroll, { props: { onScrollApp: scroll } });
+    const slider = wrapper.get("input");
+    await slider.trigger("wheel", { deltaY: 15 });
+    await slider.trigger("wheel", { deltaY: -10 });
+    expect(scroll).not.toHaveBeenCalled();
+    await slider.trigger("wheel", { deltaY: -10 });
+    await slider.trigger("wheel", { deltaY: 120 });
+    await slider.trigger("wheel", { deltaY: -3, deltaMode: WheelEvent.DOM_DELTA_LINE });
+    await slider.trigger("wheel", { deltaY: 1, deltaMode: WheelEvent.DOM_DELTA_PAGE });
+    await slider.trigger("wheel", { deltaY: -5000 });
+    await slider.trigger("wheel", { deltaY: 120, ctrlKey: true });
+    await slider.trigger("wheel", { deltaY: 120, metaKey: true });
+    expect(scroll.mock.calls).toEqual([[-1], [6], [-6], [16], [-16]]);
+    wrapper.unmount();
+  });
+
+  it.each(["change", "pointerup", "pointercancel", "lostpointercapture", "blur", "unmount"])(
     "stops sending wheel ticks on %s",
     async (event) => {
       vi.useFakeTimers();
@@ -224,7 +260,7 @@ describe("TerminalAppScroll", () => {
         await slider.trigger("input");
         vi.advanceTimersByTime(100);
         expect(scroll).toHaveBeenCalledTimes(3);
-        expect(scroll).toHaveBeenLastCalledWith(-5);
+        expect(scroll).toHaveBeenLastCalledWith(-16);
         if (event === "unmount") wrapper.unmount();
         else if (event === "blur") window.dispatchEvent(new Event("blur"));
         else await slider.trigger(event);

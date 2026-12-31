@@ -26,6 +26,12 @@ test.describe("Terminal workspace switching", () => {
     await mock?.close();
   });
 
+  function mouseReports(sessionId: string, button: number) {
+    return mock.terminalInputs
+      .filter((input) => input.sessionId === sessionId && input.data.startsWith("\x1b[<" + button + ";"))
+      .map((input) => input.data);
+  }
+
   test("switching away and back preserves terminal scrollback without waiting for a PTY redraw", async ({ page }) => {
     await openApp(page, mock);
 
@@ -59,13 +65,15 @@ test.describe("Terminal workspace switching", () => {
     await page.getByText("Backend API").click();
     const host = page.locator(`.terminal-host[data-session-id="${sessionId}"]`);
     await expect(host.locator(".xterm-rows")).toContainText("transcript-ready");
-    await host.hover();
+    // A large wheel delta should reach the agent as several ticks at the
+    // pointer position, all in one write even over a remote connection.
+    await host.hover({ position: { x: 80, y: 80 } });
+    await expect.poll(() => mouseReports(sessionId, 35).length).toBeGreaterThan(0);
+    const position = mouseReports(sessionId, 35).at(-1)!.slice("\x1b[<35;".length);
     await page.mouse.wheel(0, -120);
-    await expect
-      .poll(() =>
-        mock.terminalInputs.some((input) => input.sessionId === sessionId && /\x1b\[<64;\d+;\d+M/.test(input.data)),
-      )
-      .toBe(true);
+    await expect.poll(() => mouseReports(sessionId, 64)).toEqual([("\x1b[<64;" + position).repeat(6)]);
+    await page.mouse.wheel(0, 20);
+    await expect.poll(() => mouseReports(sessionId, 65)).toEqual(["\x1b[<65;" + position]);
     await expect(page.getByRole("button", { name: "Jump to bottom" })).toHaveCount(0);
     assertNoErrors(page);
   });
@@ -84,19 +92,18 @@ test.describe("Terminal workspace switching", () => {
     await expect(slider).toBeVisible();
     const box = (await slider.boundingBox())!;
     const x = box.x + box.width / 2;
-    const ticks = (button: number) =>
-      mock.terminalInputs.filter(
-        (input) => input.sessionId === sessionId && input.data.startsWith("\x1b[<" + button + ";"),
-      ).length;
+    const ticks = (button: number) => mouseReports(sessionId, button).map((data) => data.split("M").length - 1);
     mock.terminalInputs.length = 0;
     await host.click();
     await expect(host.locator("textarea")).toBeFocused();
     await page.mouse.move(x, box.y + box.height / 2);
+    await page.mouse.wheel(0, -120);
+    await expect.poll(() => ticks(64)).toEqual([6]);
     await page.mouse.down();
     await page.mouse.move(x, box.y + 10);
-    await expect.poll(() => ticks(64)).toBeGreaterThan(5);
+    await expect.poll(() => ticks(64)).toContain(16);
     await page.mouse.move(x, box.y + box.height - 10);
-    await expect.poll(() => ticks(65)).toBeGreaterThan(5);
+    await expect.poll(() => ticks(65)).toContain(16);
     await page.mouse.up();
     await expect(slider).toHaveValue("0");
     await expect(host.locator("textarea")).toBeFocused();

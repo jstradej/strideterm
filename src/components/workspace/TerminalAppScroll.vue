@@ -21,10 +21,12 @@
 
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from "vue";
+import { createAppWheelTicks, MAX_APP_SCROLL_TICKS } from "../../app/terminal-wheel.js";
 
 // An alternate screen exposes no history length or offset. The handle
 // controls speed and springs back to the middle when released.
 const emit = defineEmits<{ scrollApp: [ticks: number] }>();
+const wheelTicks = createAppWheelTicks();
 const speed = ref(0);
 let timer: number | undefined;
 let previousFocus: HTMLElement | null = null;
@@ -41,8 +43,8 @@ function restoreFocus(event: PointerEvent) {
 }
 
 function scroll() {
-  // Bound input even on high-refresh displays and slow remote connections.
-  const ticks = Math.ceil(5 * (speed.value / 100) ** 2);
+  // Keep the first 15% precise, reach six ticks halfway and sixteen at the edge.
+  const ticks = Math.ceil(MAX_APP_SCROLL_TICKS * (Math.abs(speed.value) / 100) ** 1.5);
   emit("scrollApp", -Math.sign(speed.value) * ticks);
 }
 
@@ -56,7 +58,9 @@ function changeSpeed(event: Event) {
 }
 
 function wheel(event: WheelEvent) {
-  if (event.deltaY && !event.ctrlKey && !event.metaKey) emit("scrollApp", Math.sign(event.deltaY));
+  if (event.ctrlKey || event.metaKey) return;
+  const ticks = wheelTicks(event);
+  if (ticks) emit("scrollApp", ticks);
 }
 
 function stop() {

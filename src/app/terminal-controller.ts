@@ -27,6 +27,7 @@ import {
 } from "./terminal-links.js";
 import { createTerminalImagePaste } from "./terminal-paste.js";
 import { attachTerminalTouch } from "./terminal-touch.js";
+import { appHandlesWheel, createAppScroll, createAppWheelTicks } from "./terminal-wheel.js";
 import { createTerminalWebgl } from "./terminal-webgl.js";
 import { isWebClient } from "../lib/client-kind.js";
 import { canUploadToTerminal, pastedImageName, uploadFilesToTerminal } from "../lib/terminal-attachment-upload.js";
@@ -52,6 +53,7 @@ export interface TerminalView {
   sixel?: ImageAddon;
   mount: HTMLDivElement;
   term: Terminal;
+  scrollApp: (_ticks: number) => void;
   fitAddon: FitAddon;
   searchAddon: SearchAddon;
   lastSizeKey: string | null;
@@ -349,10 +351,6 @@ export function createTerminalController({
   // with nothing missing. Set by a replay, advanced by consecutive live frames, dropped as soon as the
   // content may differ from the server's history; without an entry the next replay is a full one.
   const haveBySession = new Map<string, TerminalReplayClaim>();
-
-  // Reports xterm emits while a tap is being turned into a click are collected
-  // here instead of sent (see captureReports).
-  const shared: { capturedReports: string[] | null } = { capturedReports: null };
 
   // --- Focus reports from a remote client ------------------------------------
   // A remote client's terminal counts as focused the way a terminal emulator's
@@ -1188,7 +1186,23 @@ export function createTerminalController({
         { capture: true },
       );
     }
-    // Ctrl/Cmd + wheel → zoom in/out; no modifier → let xterm scroll normally.
+    // Collect the reports xterm emits synchronously for a tap or wheel gesture.
+    let capturedReports: string[] | null = null;
+    function captureReports(run: () => void): string {
+      const reports: string[] = [];
+      capturedReports = reports;
+      try {
+        run();
+      } finally {
+        capturedReports = null;
+      }
+      return reports.join("");
+    }
+
+    const scrollApp = createAppScroll(term, captureReports, (data) => api.writeTerminal(sessionId, data));
+    const wheelTicks = createAppWheelTicks();
+
+    // Ctrl/Cmd + wheel → zoom in/out.
     //
     // We register a capture-phase listener on the mount in addition to xterm's
     // own `attachCustomWheelEventHandler`. The capture-phase listener fires
@@ -1212,7 +1226,12 @@ export function createTerminalController({
     );
     term.attachCustomWheelEventHandler((e) => {
       const zoomMod = IS_MAC ? e.ctrlKey || e.metaKey : e.ctrlKey;
-      return !zoomMod;
+      if (zoomMod) return false;
+      // Touch and slider ticks already have their intended distance. Pass
+      // them through, along with modified wheel events and normal scrollback.
+      if (!e.isTrusted || e.altKey || e.shiftKey || e.metaKey || !appHandlesWheel(term)) return true;
+      scrollApp(wheelTicks(e), e);
+      return false;
     });
 
     const { releaseTouchGesture, isLongPressConsumingSyntheticEvents } = attachTerminalTouch({
@@ -1221,7 +1240,7 @@ export function createTerminalController({
       sessionId,
       touchClient,
       api,
-      shared,
+      captureReports,
       getOverlay,
       applyFontSize,
       onOverscrollRefresh,
@@ -1229,8 +1248,8 @@ export function createTerminalController({
     });
 
     term.onData((data) => {
-      if (shared.capturedReports) {
-        shared.capturedReports.push(data);
+      if (capturedReports) {
+        capturedReports.push(data);
         return;
       }
       // xterm derives focus reports from its hidden textarea, which a remote
@@ -1265,6 +1284,7 @@ export function createTerminalController({
       lastCommand: trackLastCommandOutput(term),
       mount,
       term,
+      scrollApp,
       fitAddon,
       searchAddon,
       lastSizeKey: null,

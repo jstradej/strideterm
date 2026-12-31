@@ -1,6 +1,7 @@
-import type { IDisposable, Terminal } from "@xterm/xterm";
+import type { IDisposable } from "@xterm/xterm";
 import { nextTick, onBeforeUnmount, onMounted, ref, watch, type Ref } from "vue";
-import { sendWheelTicks, tracksWheel } from "../app/terminal-wheel.js";
+import type { TerminalView } from "../app/terminal-controller.js";
+import { appHandlesWheel } from "../app/terminal-wheel.js";
 import { useTerminalStore } from "../stores/terminal.js";
 
 /**
@@ -17,25 +18,21 @@ export function useTerminal(sessionId: string | (() => string), paneBodyRef: Ref
   const getId = typeof sessionId === "function" ? sessionId : () => sessionId;
   let attachRun = 0;
   let attachedId: string | null = null;
-  let attachedTerm: Terminal | undefined;
+  let attachedView: TerminalView | undefined;
   const subscriptions: IDisposable[] = [];
   const canJumpToBottom = ref(false);
   const canScrollApp = ref(false);
 
   function updateAppScroll(): void {
-    canScrollApp.value = !!attachedTerm && attachedTerm.buffer.active.type === "alternate" && tracksWheel(attachedTerm);
+    canScrollApp.value = !!attachedView && appHandlesWheel(attachedView.term);
   }
 
   function scrollApp(ticks: number): void {
-    const term = attachedTerm;
-    // The program may have exited between a drag event and the next tick.
-    if (!term?.element?.isConnected || term.buffer.active.type !== "alternate" || !tracksWheel(term)) return;
-    const rect = term.element.getBoundingClientRect();
-    sendWheelTicks(term.element, ticks, rect.left + rect.width / 2, rect.top + rect.height / 2);
+    attachedView?.scrollApp(ticks);
   }
 
   function updateJumpState(): void {
-    const active = attachedTerm?.buffer.active;
+    const active = attachedView?.term.buffer.active;
     canJumpToBottom.value = !!active && active.type === "normal" && active.viewportY < active.baseY;
   }
 
@@ -48,17 +45,18 @@ export function useTerminal(sessionId: string | (() => string), paneBodyRef: Ref
     }
     const paneBody = paneBodyRef.value;
     if (id && paneBody) {
-      attachedTerm = termStore.attachTerminalPane(id, paneBody)?.term;
+      attachedView = termStore.attachTerminalPane(id, paneBody);
       attachedId = id;
-      if (attachedTerm) {
+      if (attachedView) {
+        const { term } = attachedView;
         updateJumpState();
         updateAppScroll();
         subscriptions.push(
           // Mouse tracking can switch independently of the active buffer.
-          attachedTerm.onWriteParsed(updateAppScroll),
-          attachedTerm.onScroll(updateJumpState),
-          attachedTerm.onResize(updateJumpState),
-          attachedTerm.buffer.onBufferChange(updateJumpState),
+          term.onWriteParsed(updateAppScroll),
+          term.onScroll(updateJumpState),
+          term.onResize(updateJumpState),
+          term.buffer.onBufferChange(updateJumpState),
         );
       }
     }
@@ -68,7 +66,7 @@ export function useTerminal(sessionId: string | (() => string), paneBodyRef: Ref
     attachRun += 1;
     for (const subscription of subscriptions) subscription.dispose();
     subscriptions.length = 0;
-    attachedTerm = undefined;
+    attachedView = undefined;
     canJumpToBottom.value = false;
     canScrollApp.value = false;
     if (attachedId) {
@@ -94,7 +92,7 @@ export function useTerminal(sessionId: string | (() => string), paneBodyRef: Ref
   onBeforeUnmount(detach);
 
   function jumpToBottom(): void {
-    attachedTerm?.scrollToBottom();
+    attachedView?.term.scrollToBottom();
   }
 
   return { canJumpToBottom, jumpToBottom, canScrollApp, scrollApp };
