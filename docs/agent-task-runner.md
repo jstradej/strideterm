@@ -50,7 +50,7 @@ When using a Git worktree, the task has its own branch and checkout so it can ru
 
 ### Find a session and check its result
 
-Press **Ctrl twice** to open **Sessions**. The first filter with results opens automatically in the order **Running**, **Needs action**, **All**. **Running** shows terminals that are working now. **Needs action** shows tabs that ask you something, stopped on an error, or finished and wait for your review. **Review task result** opens an outstanding result directly in Alerts.
+Select the magnifying glass in the project header or press **Ctrl twice** to open **Sessions**. The **All** view lists running terminals first, then completed results under **Finished · Needs review**. Empty sections are hidden. **Needs action** shows tabs that ask you something, stopped on an error, or finished and wait for your review. **Review task result** opens an outstanding result directly in Alerts.
 
 Start typing to search all sessions by workspace, branch, folder, tab title or agent in the current profile. Press **Tab** to choose a filter that stays active while you type. A workspace that matches only by its folder is listed last, without its tabs. Use ↑ and ↓ to choose a result, Enter to open it and Escape to return.
 

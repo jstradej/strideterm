@@ -183,7 +183,7 @@ describe("SessionNavigator", () => {
     seedWorkspace(store, { First: running, Second: running, Third: running });
     vi.spyOn(store, "activateWorkspaceInGrid").mockResolvedValue();
     const activate = vi.spyOn(store, "activateView").mockResolvedValue();
-    const wrapper = mount(SessionNavigator, { props: { open: true, preferRunning: true } });
+    const wrapper = mount(SessionNavigator, { props: { open: true } });
     const input = wrapper.get("input");
     await input.trigger("keydown", { key: "ArrowDown" });
     await wrapper.get('[role="option"]').trigger("mouseenter");
@@ -274,7 +274,17 @@ describe("SessionNavigator", () => {
         .map((row) => `${row.get(".navigator__title").text()} ${row.get(".navigator__status").text()}`);
     const filter = () => wrapper.get('.navigator__filters [aria-pressed="true"]').text();
     expect(filter()).toBe("All");
+    const headings = () => wrapper.findAll(".navigator__section").map((heading) => heading.text());
+    expect(headings()).toEqual(["Running", "Finished · Needs review", "Needs action", "Other sessions"]);
+    const titles = () => wrapper.findAll(".navigator__title").map((item) => item.text());
+    expect(titles().slice(0, 4)).toEqual(["Busy", "Restarted", "Finished", "Asking"]);
+    for (const title of ["Busy", "Restarted", "Finished", "Asking", "Quiet"])
+      expect(titles().filter((item) => item === title)).toHaveLength(1);
+    await wrapper.get("input").trigger("keydown", { key: "ArrowDown" });
+    await wrapper.get("input").trigger("keydown", { key: "ArrowDown" });
+    expect(wrapper.get('[aria-selected="true"] .navigator__title').text()).toBe("Finished");
     await wrapper.get("input").trigger("keydown", { key: "Tab" });
+    expect(headings()).toEqual([]);
     expect(filter()).toBe("Running 2");
     expect(rows()).toEqual(["Busy running", "Restarted running"]);
     await wrapper.get("input").trigger("keydown", { key: "Tab" });
@@ -290,34 +300,35 @@ describe("SessionNavigator", () => {
     wrapper.unmount();
   });
 
-  it("picks the first nonempty shortcut filter on each open and widens only automatic filters when typing", async () => {
+  it("opens on the overview, skips empty groups and keeps an explicit filter while searching", async () => {
     const store = useAppStore();
     const waiting = { Asking: { programStatus: "question" }, Quiet: { activity: "idle" } };
     seedWorkspace(store, { ...waiting, Busy: { activity: "running" } });
-    const wrapper = mount(SessionNavigator as DefineComponent<{ open: boolean; preferRunning: boolean }>, {
-      props: { open: true, preferRunning: true },
-    });
+    const wrapper = mount(SessionNavigator as DefineComponent<{ open: boolean }>, { props: { open: true } });
     const filter = () => wrapper.get('.navigator__filters [aria-pressed="true"]').text();
-    expect(filter()).toBe("Running 1");
+    const headings = () => wrapper.findAll(".navigator__section").map((heading) => heading.text());
+    expect(filter()).toBe("All");
+    expect(headings()).toEqual(["Running", "Needs action", "Other sessions"]);
     expect(wrapper.get('[role="option"]').text()).toContain("Busy");
     await wrapper.get("input").setValue("Quiet");
-    expect(filter()).toBe("All");
+    expect(headings()).toEqual([]);
     expect(wrapper.get('[role="option"]').text()).toContain("Quiet");
     await wrapper.get("input").setValue("");
-    expect(filter()).toBe("Running 1");
+    expect(headings()[0]).toBe("Running");
     await wrapper.get("input").trigger("keydown", { key: "Tab" });
     await wrapper.get("input").setValue("Quiet");
-    expect(filter()).toBe("Needs action 0");
+    expect(filter()).toBe("Running 0");
     await wrapper.setProps({ open: false });
     seedWorkspace(store, waiting);
     await wrapper.setProps({ open: true });
-    expect(filter()).toBe("Needs action 1");
-    await wrapper.get("input").setValue("Quiet");
     expect(filter()).toBe("All");
+    expect(headings()).toEqual(["Needs action", "Other sessions"]);
+    expect(wrapper.get('[role="option"]').text()).toContain("Asking");
     await wrapper.setProps({ open: false });
     seedWorkspace(store, { Quiet: { activity: "idle" } });
     await wrapper.setProps({ open: true });
-    expect(filter()).toBe("All");
+    expect(headings()).toEqual([]);
+    expect(wrapper.get('[role="option"]').text()).toContain("Here");
     wrapper.unmount();
   });
 

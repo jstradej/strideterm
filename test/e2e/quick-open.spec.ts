@@ -530,10 +530,8 @@ for (const width of [390, 1280]) {
         const file = page.getByRole("combobox", { name: "Find file" });
         const sessions = page.getByRole("combobox", { name: "Search workspaces and tabs" });
         await trigger.click();
-        if (width === 390) {
-          await expect(sessions).toBeFocused();
-          await group.getByRole("button", { name: "Files" }).click();
-        }
+        await expect(sessions).toBeFocused();
+        await group.getByRole("button", { name: "Files" }).click();
         await expect(file).toBeFocused();
         await expect(group.getByRole("button")).toHaveText(["Sessions", "Files", "Jira", "GitHub", "GitLab", "Gitea"]);
         await file.fill("internal-only.ts");
@@ -609,7 +607,7 @@ for (const width of [390, 1280]) {
         await file.press("Escape");
         await expect(group).toBeHidden();
         await trigger.click();
-        await expect(width === 390 ? sessions : file).toBeFocused();
+        await expect(sessions).toBeFocused();
         await group.getByRole("button", { name: "GitHub" }).click();
         await github.press("Escape");
         await expect(group).toBeHidden();
@@ -644,8 +642,9 @@ test("double Ctrl opens running sessions even in a project folder and Shift+Tab 
     const group = page.getByRole("group", { name: "Search in", exact: true });
     await expect(sessions).toBeFocused();
     await expect(group.getByRole("button")).toHaveText(["Sessions", "Files"]);
-    await expect(page.getByRole("button", { name: "Running 1", pressed: true })).toBeVisible();
-    await expect(page.getByRole("option", { name: /Claude Code/ })).toHaveCount(1);
+    await expect(page.getByRole("button", { name: "All", pressed: true, exact: true })).toBeVisible();
+    await expect(page.getByRole("option", { selected: true })).toContainText("Claude Code");
+    await expect(page.getByRole("button", { name: "Running 1" })).toBeVisible();
     await expect(file).toHaveCount(0);
     await sessions.press("Tab");
     await expect(sessions).toBeFocused();
@@ -661,7 +660,8 @@ test("double Ctrl opens running sessions even in a project folder and Shift+Tab 
     await page.keyboard.press("Control");
     await page.keyboard.press("Control");
     await expect(sessions).toBeFocused();
-    await expect(page.getByRole("button", { name: "Running 1", pressed: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "All", pressed: true, exact: true })).toBeVisible();
+    await expect(page.getByRole("option", { selected: true })).toContainText("Claude Code");
     await sessions.press("Escape");
     await expect(group).toBeHidden();
     await expect(terminal).toBeFocused();

@@ -377,11 +377,7 @@
         @usage-status-bar-visibility="setUsageStatusBarVisible"
       />
     </div>
-    <SessionNavigator
-      :open="sessionNavigator !== null"
-      :prefer-running="sessionNavigator === 'shortcut'"
-      @close="closeSessionNavigator"
-    />
+    <SessionNavigator :open="sessionNavigatorOpen" @close="closeSessionNavigator" />
     <SettingsPage v-if="settingsLayer" :key="settingsLayer.id" v-bind="settingsLayer.props" />
   </div>
 
@@ -553,7 +549,7 @@ const recentFiles = ref<string[]>([]);
 function rememberFile(path: string) {
   recentFiles.value = [path, ...recentFiles.value.filter((p) => p !== path)].slice(0, 20);
 }
-const sessionNavigator = ref<"shortcut" | "all" | null>(null);
+const sessionNavigatorOpen = ref(false);
 const projectFolderWorkspace = computed(() => {
   const ws = store.activeWorkspace;
   return ws?.cwd && ws.kind !== "docker" ? ws : null;
@@ -575,7 +571,7 @@ function closeQuickOpen() {
   restoreSearchFocus();
 }
 async function closeSessionNavigator(opened?: "tab" | "alerts") {
-  sessionNavigator.value = null;
+  sessionNavigatorOpen.value = false;
   if (!opened) return restoreSearchFocus();
   searchOpener = null;
   // Picking the workspace that is already active activates nothing.
@@ -586,7 +582,7 @@ async function closeSessionNavigator(opened?: "tab" | "alerts") {
     useTerminalStore().focusActiveTerminal();
   }
 }
-function openSearch(source?: string, sessionMode: "shortcut" | "all" = "all") {
+function openSearch(source?: string) {
   const ws = projectFolderWorkspace.value;
   const target = source ?? (ws ? "files" : "sessions");
   if (!searchSources.value.some((item) => item.value === target)) return;
@@ -595,12 +591,12 @@ function openSearch(source?: string, sessionMode: "shortcut" | "all" = "all") {
     searchOpener = active;
   if (target !== "files" && target !== "sessions") {
     quickOpenWorkspace.value = null;
-    sessionNavigator.value = null;
+    sessionNavigatorOpen.value = false;
     issueSearch.value?.open(target);
     return;
   }
   if (issueSearch.value && !issueSearch.value.leave()) return;
-  sessionNavigator.value = target === "sessions" ? sessionMode : null;
+  sessionNavigatorOpen.value = target === "sessions";
   if (target === "sessions" || !ws?.cwd) {
     quickOpenWorkspace.value = null;
     return;
@@ -1370,7 +1366,7 @@ if (api?.reportDashboardOpen && api.setDashboardBackHandler) {
       }
       if (store.contextMenu) return store.hideContextMenu();
       if (store.layoutPickerAnchor) return store.hideLayoutPicker();
-      if (sessionNavigator.value) {
+      if (sessionNavigatorOpen.value) {
         void closeSessionNavigator();
         return;
       }
@@ -1399,7 +1395,7 @@ useGlobalEvents();
 const inboxCount = useAttentionSync(api as Transport);
 usePeerWindowAttention(inboxCount);
 useKeyboardShortcuts(api as Transport, {
-  onQuickOpen: () => openSearch("sessions", "shortcut"),
+  onQuickOpen: () => openSearch("sessions"),
   onNewWorkspace: () => store.openNewWorkspaceFlow(),
 });
 useSidebarResize(frameRef, sidebarRef);

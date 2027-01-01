@@ -50,7 +50,7 @@
           :title="option.title"
           :aria-pressed="filter === option.value"
           @mousedown.prevent
-          @click="selectedFilter = option.value"
+          @click="filter = option.value"
         >
           {{
             option.value === "all" || option.value === "recent"
@@ -82,7 +82,7 @@
         aria-label="Search results"
       >
         <template v-for="(row, index) in allRows" :key="row.key">
-          <strong v-if="index === rows.length" class="navigator__section">Recent agent conversations</strong>
+          <strong v-if="row.section" class="navigator__section">{{ row.section }}</strong>
           <div class="navigator__item">
             <button
               :id="'session-option-' + index"
@@ -187,7 +187,7 @@ import { formatRelativeAge } from "../../app/relative-age.js";
 import { getWorkspaceTabs, tabSessionId, type WorkspaceTab } from "../../app/selectors.js";
 import { agentResumeCommand, type AgentConversation } from "../../../electron/shared/agent-conversations.js";
 
-const props = defineProps<{ open: boolean; preferRunning?: boolean }>();
+const props = defineProps<{ open: boolean }>();
 const emit = defineEmits<{ close: [opened?: "tab" | "alerts"] }>();
 const store = useAppStore();
 const input = ref<HTMLInputElement | null>(null);
@@ -212,12 +212,11 @@ const FILTERS: { value: Filter; label: string; title: string }[] = [
   },
   { value: "recent", label: "Recently viewed", title: "The last 10 tabs you viewed in this window, most recent first" },
 ];
-const initialFilter = ref<Filter>("all");
-const selectedFilter = ref<Filter>();
-const filter = computed(() => selectedFilter.value ?? (query.value.trim() ? "all" : initialFilter.value));
+const filter = ref<Filter>("all");
 const selected = ref(0);
 type Row = {
   key: string;
+  section?: string;
   workspaceId: string;
   viewId?: string;
   sessionId?: string;
@@ -234,7 +233,7 @@ type Row = {
   tone?: string;
   activity?: { iso: string; exact: string };
   running?: boolean;
-  action?: boolean;
+  action?: "review" | "attention";
 };
 const resultsEl = ref<HTMLElement | null>(null);
 const opening = ref(false);
@@ -280,9 +279,37 @@ const agentRows = computed<Row[]>(() => {
     });
 });
 const { recent, active } = useRecentTabs(() => opening.value);
-const rows = computed(() => {
+// Keep headings out of the option indices used by the keyboard and preview.
+function section(title: string, items: Row[]): Row[] {
+  return items.length ? [{ ...items[0], section: title }, ...items.slice(1)] : [];
+}
+
+function overview(items: Row[]): Row[] {
+  const running: Row[] = [];
+  const finished: Row[] = [];
+  const waiting: Row[] = [];
+  const other: Row[] = [];
+  for (const row of items) {
+    if (row.action === "review") finished.push(row);
+    else if (row.action) waiting.push(row);
+    else if (row.running) running.push(row);
+    else other.push(row);
+  }
+  if (other.length === items.length) return items;
+  return [
+    ...section("Running", running),
+    ...section("Finished · Needs review", finished),
+    ...section("Needs action", waiting),
+    ...section("Other sessions", other),
+  ];
+}
+
+const allRows = computed<Row[]>(() => {
   const mode = filter.value;
-  if (mode === "all") return found.value;
+  if (mode === "all") {
+    const matches = query.value.trim() ? found.value : overview(found.value);
+    return [...matches, ...section("Recent agent conversations", agentRows.value)];
+  }
   if (mode === "recent") {
     return recent.value.flatMap(({ key, viewedAt }) => {
       const row = found.value.find((candidate) => candidate.key === key);
@@ -291,16 +318,10 @@ const rows = computed(() => {
   }
   return found.value.filter((row) => row[mode]);
 });
-const allRows = computed(() => (filter.value === "all" ? [...rows.value, ...agentRows.value] : rows.value));
 const counts = computed(() => ({
   running: found.value.filter((row) => row.running).length,
   action: found.value.filter((row) => row.action).length,
 }));
-function openingFilter(): Filter {
-  if (!props.preferRunning) return "all";
-  if (counts.value.running) return "running";
-  return counts.value.action ? "action" : "all";
-}
 const emptyText = computed(() => {
   if (filter.value === "recent")
     return query.value.trim() ? "No matching recently viewed tabs" : "No recently viewed tabs";
@@ -421,7 +442,7 @@ const found = computed<Row[]>(() => {
         title: "Review task result",
         detail: [title, branch, alert.tabName].filter(Boolean).join(" · "),
         activity: activityTime(alert.latestAt),
-        action: true,
+        action: "review",
       });
     }
     const panels = ws.panels || [];
@@ -496,7 +517,7 @@ const found = computed<Row[]>(() => {
         tone: reason ? "warning" : tab.tone,
         activity: activityTime(signal?.lastActivity || ws.lastWorkedAt),
         running,
-        action,
+        action: action ? (review && !blocked ? "review" : "attention") : undefined,
       });
     }
     (named ? byName : byFolder).push(...results);
@@ -545,9 +566,7 @@ watch(
       const timer = setInterval(() => (now.value = Date.now()), 30_000);
       onCleanup(() => clearInterval(timer));
       query.value = "";
-      // Pick once so a status update cannot switch filters while the user is navigating.
-      initialFilter.value = openingFilter();
-      selectedFilter.value = undefined;
+      filter.value = "all";
       selected.value = 0;
       void loadAgentConversations();
       await nextTick();
@@ -652,7 +671,7 @@ async function onKeydown(event: KeyboardEvent) {
   if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
   if (event.key === "Tab") {
     const index = FILTERS.findIndex((option) => option.value === filter.value);
-    selectedFilter.value = FILTERS[(index + 1) % FILTERS.length].value;
+    filter.value = FILTERS[(index + 1) % FILTERS.length].value;
     return;
   }
   if (event.key === "ArrowLeft" && previous.value && !event.repeat) {

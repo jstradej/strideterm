@@ -65,11 +65,12 @@ test("Sessions opens the highlighted tab, focuses it and toggles back across wor
     await expect(shell).toBeFocused();
     await expect(search).toBeHidden();
 
-    // Click through an idle tab. It should still be reachable from the Running filter.
+    // Click through an idle tab. Previous should still reach it from the overview.
     await page.locator('.tab[data-view-id="ws-feature:panel-claude"]').click();
     await page.locator('.tab[data-view-id="ws-feature:panel-shell"]').click();
     await open();
-    await expect(page.getByRole("button", { name: "Running 2", pressed: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "All", pressed: true, exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Running 2" })).toBeVisible();
     await search.fill("shell");
     await search.press("ArrowLeft");
     await expect(search).toBeFocused();
@@ -222,6 +223,62 @@ test("Preview preserves the search and only opening a tab changes Recently viewe
 
 test.describe("Touch navigation", () => {
   test.use({ viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true });
+  test("the magnifier shows running sessions and unreviewed results together above the keyboard", async ({
+    page,
+  }, testInfo) => {
+    const mock = await startMockServer({
+      fixture: "workspace-grid",
+      patchState(payload) {
+        payload.appState.workspaceGrid = null;
+        payload.attention.sessions = {
+          "ws-pr:panel-claude": { workspaceId: "ws-pr", agentLike: true, activity: "running" },
+          "ws-feature:panel-shell": { workspaceId: "ws-feature", activity: "running" },
+        };
+      },
+    });
+    try {
+      await page.addInitScript(() => {
+        window.StridetermViewport = { postMessage: () => {} };
+      });
+      await openApp(page, mock);
+      mock.publishAttention("ws-feature", [
+        {
+          projectId: "ws-feature",
+          sessionId: "ws-feature:panel-claude",
+          panelId: "panel-claude",
+          alertId: "finished-agent",
+          title: "Claude Code",
+          kind: "completed",
+          detail: "hook:Stop",
+          urgency: "normal",
+          tier: 1,
+          exitCode: 0,
+          at: new Date().toISOString(),
+        },
+      ]);
+      await expect(page.locator('[data-role="notification-bell"]:visible .notification-bell__badge')).toHaveText("1");
+      await page.getByRole("button", { name: "Search files and sessions", exact: true }).tap();
+      const dialog = page.getByRole("dialog", { name: "Session navigator" });
+      await expect(dialog.getByRole("combobox")).toBeFocused();
+      await page.evaluate(() => window.__stridetermViewport!.update({ width: 375, height: 812, bottom: 380 }));
+      const rows = dialog.getByRole("option");
+      await expect(rows.nth(0)).toContainText("running");
+      await expect(rows.nth(1)).toContainText("running");
+      await expect(rows.nth(2)).toContainText("finished");
+      await expect(dialog.locator(".navigator__section").nth(1)).toHaveText("Finished · Needs review");
+      await expect(rows.nth(2)).toBeInViewport({ ratio: 1 });
+      const result = (await rows.nth(2).boundingBox())!;
+      expect(result.y + result.height).toBeLessThanOrEqual(812 - 380);
+      await page.screenshot({ path: testInfo.outputPath("sessions-overview.png") });
+      await rows.nth(2).tap();
+      await expect(page.locator('.terminal-host[data-session-id="ws-feature:panel-claude"]')).toBeVisible();
+      assertNoErrors(page);
+    } finally {
+      await page.close();
+      await mock.close();
+    }
+  });
+
   test("the eye previews the active terminal without typing or switching tabs", async ({ page }) => {
     const id = "ws-frontend:panel-shell";
     const mock = await startMockServer({ fixture: "multi-workspace" });
