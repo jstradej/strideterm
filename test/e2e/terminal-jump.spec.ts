@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import { startMockServer } from "../mock-server.js";
 import { openApp, assertNoErrors } from "./helpers.js";
 
@@ -48,11 +48,8 @@ test("new output leaves scrollback in place until the user jumps to the bottom",
 test.describe("Mobile terminal", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
-  test("jumping after a swipe keeps the composer focused and sends no input", async ({ page }) => {
-    const { host, rows, jump } = await openTerminal(page);
-    const input = page.locator("[data-role='mobile-input-bar-input']");
-    await input.tap();
-    await expect(input).toBeFocused();
+  async function swipeDown(host: Locator) {
+    const page = host.page();
     const box = (await host.boundingBox())!;
     const cdp = await page.context().newCDPSession(page);
     const x = box.x + box.width / 2;
@@ -60,6 +57,47 @@ test.describe("Mobile terminal", () => {
     await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
     await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y + 180 }] });
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await cdp.detach();
+  }
+
+  test("after Android Back a swipe leaves the keyboard dismissed and the draft intact", async ({ page }) => {
+    await page.addInitScript(() => {
+      window.StridetermViewport = { postMessage() {} };
+    });
+    const { host, jump } = await openTerminal(page);
+    const input = page.locator("[data-role='mobile-input-bar-input']");
+    const inset = (bottom: number) =>
+      page.evaluate((bottom) => {
+        window.__stridetermViewport!.update({ width: innerWidth, height: innerHeight, bottom });
+      }, bottom);
+    await input.tap();
+    await inset(320);
+    await input.fill("unfinished command");
+    await inset(120);
+    await expect(input).toBeFocused();
+    // Back hides the IME without blurring the textarea. A focused composer
+    // makes WebView show the IME again when the terminal consumes a swipe.
+    await inset(0);
+    await expect(input).not.toBeFocused();
+    await swipeDown(host);
+    await expect(jump).toBeVisible();
+    await expect(input).not.toBeFocused();
+    await expect(host.locator("textarea")).not.toBeFocused();
+    await input.tap();
+    // A repeat of the last inset before the keyboard starts opening is not a dismissal.
+    await inset(0);
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue("unfinished command");
+    expect(mock.terminalInputs).toEqual([]);
+    assertNoErrors(page);
+  });
+
+  test("jumping after a swipe keeps the composer focused and sends no input", async ({ page }) => {
+    const { host, rows, jump } = await openTerminal(page);
+    const input = page.locator("[data-role='mobile-input-bar-input']");
+    await input.tap();
+    await expect(input).toBeFocused();
+    await swipeDown(host);
     await expect(jump).toBeVisible();
     await expect(rows).not.toContainText("line-149");
     await jump.tap();

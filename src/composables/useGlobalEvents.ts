@@ -41,6 +41,12 @@ export function useGlobalEvents() {
     }
     if (bottomChanged) {
       document.documentElement.style.setProperty("--strideterm-keyboard-bottom", `${bottom}px`);
+      // Android Back hides the IME but leaves the composer focused. WebView
+      // then reopens it on the next swipe consumed by the terminal. Only
+      // release focus on dismissal, never while a new tap awaits its insets.
+      if (bottom === 0) {
+        document.querySelector<HTMLTextAreaElement>('.mobile-input-bar__input:focus:not([inputmode="none"])')?.blur();
+      }
     }
     if (bottomChanged || sizeChanged) {
       document.documentElement.style.setProperty("--strideterm-keyboard-pan", `${bottom}px`);
