@@ -19,6 +19,44 @@ const viewports = [
 type MockHandle = Awaited<ReturnType<typeof startMockServer>>;
 const viewportMetrics: Record<string, unknown>[] = [];
 
+test("a remote terminal watches its branch count without fetching the Git pane", async ({ page }) => {
+  const snapshot = { available: true, branch: "master", dirty: true, dirtyCount: 7 };
+  const mock = await startMockServer({
+    fixture: "workspace-grid",
+    patchState(payload) {
+      payload.appState.workspaceGrid = null;
+      payload.git.workspaces["ws-pr"] = snapshot;
+    },
+  });
+  try {
+    const subscriptions: unknown[] = [];
+    const details: string[] = [];
+    page.on("websocket", (socket) => {
+      socket.on("framesent", ({ payload }) => {
+        if (typeof payload === "string" && payload.includes('"git:interest"')) subscriptions.push(JSON.parse(payload));
+      });
+    });
+    page.on("request", (request) => {
+      if (request.url().includes("/api/git/workspace-detail")) details.push(request.url());
+    });
+    await page.setViewportSize({ width: 375, height: 812 });
+    await openApp(page, mock);
+    const chip = page.locator('[data-role="workspace-branch-chip"]');
+    await expect(chip).toContainText("7");
+    await expect.poll(() => subscriptions).toMatchObject([{ workspaceId: "ws-pr", active: true, scope: "summary" }]);
+    snapshot.dirty = false;
+    snapshot.dirtyCount = 0;
+    mock.publishAttention("ws-pr", []); // broadcast the new core
+    await expect(chip).toContainText("clean");
+    expect(subscriptions).toHaveLength(1);
+    expect(details).toEqual([]);
+    assertNoErrors(page);
+  } finally {
+    await page.close();
+    await mock.close();
+  }
+});
+
 // The keyboard test can write its metrics before any screenshots exist.
 test.beforeAll(async () => {
   await mkdir(".private", { recursive: true });

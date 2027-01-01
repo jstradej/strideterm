@@ -248,6 +248,8 @@ For remote access, we recommend installing strIDEterm using the pre-built instal
 - **Desktops — hosting** — let another computer [attach profiles](docs/attach-profiles.md) from this one.
 - **Browser** — choose **LAN** for the same trusted local network, **Cloudflare** for a temporary Quick Tunnel, or **VPS / Custom** for your own server or domain. If strIDEterm cannot find cloudflared, select **Cloudflare**, enter the **cloudflared path** and choose **Use path**.
 
+The branch indicator in a remote terminal shows the number of uncommitted files. The host checks the repository when you open the workspace and follows local edits and commits while you work, even with the Git tab closed.
+
 For a LAN QR code, open **Browser**, select **LAN** and choose **Enable browser sharing** if sharing is off. Check **Allow access from other devices on the network**. The QR code appears when the server is running and has a LAN address. If the port is in use, [choose a different port](docs/development.md#browser-sharing-port) and restart strIDEterm.
 
 Keep shared links and QR codes private because they include your access token. If you expose one, select **Regenerate token** and use the new link. LAN connections are not encrypted.

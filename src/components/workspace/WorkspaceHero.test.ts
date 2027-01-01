@@ -6,9 +6,9 @@ import { useAppStore } from "../../stores/app.js";
 import { apiKey } from "../../types/keys.js";
 import type { StatePayload } from "../../../electron/shared/types/state.js";
 
-function buildPayload(): StatePayload {
+function buildPayload(id = "ws-a"): StatePayload {
   const ws = {
-    id: "ws-a",
+    id,
     name: "Alpha",
     kind: "terminal",
     color: "#4CAF50",
@@ -17,8 +17,8 @@ function buildPayload(): StatePayload {
   };
   return {
     appState: {
-      activeWorkspaceId: "ws-a",
-      profiles: [{ id: "default", name: "Default", color: "", workspaceIds: ["ws-a"] }],
+      activeWorkspaceId: id,
+      profiles: [{ id: "default", name: "Default", color: "", workspaceIds: [id] }],
       workspaces: [ws],
     },
     workspace: { workspace: ws, project: null, sessions: [] },
@@ -39,6 +39,43 @@ function mountHero() {
 
 beforeEach(() => {
   setActivePinia(createPinia());
+});
+
+describe("WorkspaceHero Git summary", () => {
+  it("watches only the remote terminal's workspace, even before its first summary arrives", async () => {
+    const store = useAppStore();
+    const gitInterest = vi.fn().mockResolvedValue({ ok: true });
+    vi.spyOn(store, "getApi").mockReturnValue({ gitInterest } as never);
+    store.payload = buildPayload();
+    const wrapper = mountHero();
+    expect(gitInterest).not.toHaveBeenCalled();
+    store.isRemoteTransport = true;
+    await flushPromises();
+    expect(gitInterest).toHaveBeenCalledTimes(1);
+    const { viewId } = gitInterest.mock.calls[0][0];
+    expect(gitInterest.mock.calls[0][0]).toMatchObject({
+      workspaceId: "ws-a",
+      scope: "summary",
+      active: true,
+      rootPath: "",
+      generation: 1,
+    });
+
+    store.payload = buildPayload();
+    await flushPromises();
+    expect(gitInterest).toHaveBeenCalledTimes(1);
+    store.payload = buildPayload("ws-b");
+    await flushPromises();
+    wrapper.unmount();
+    expect(
+      gitInterest.mock.calls.map(([call]) => [call.viewId, call.workspaceId, call.active, call.generation]),
+    ).toEqual([
+      [viewId, "ws-a", true, 1],
+      [viewId, "ws-a", false, 2],
+      [viewId, "ws-b", true, 3],
+      [viewId, "ws-b", false, 4],
+    ]);
+  });
 });
 
 /**

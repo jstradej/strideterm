@@ -490,7 +490,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onScopeDispose, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useAppStore } from "../../stores/app.js";
 import { useGitUiStore } from "../../stores/git-ui.js";
 import PaneShell from "../layout/PaneShell.vue";
@@ -509,6 +509,7 @@ import ConfirmDialog from "../dialogs/ConfirmDialog.vue";
 import CustomSelect from "../common/CustomSelect.vue";
 import Spinner from "../common/Spinner.vue";
 import { useMobileShellMenus } from "../../composables/useMobileShellMenus.js";
+import { useGitInterest } from "../../composables/useGitInterest.js";
 import { useResourceInterest } from "../../composables/useResourceInterest.js";
 import { useNotificationStore } from "../../stores/notifications.js";
 import { rlog } from "../../lib/renderer-log.js";
@@ -611,52 +612,11 @@ const activeRootPath = computed(() => {
   if (preferredRoot && (!configuredRoots.length || configuredRoots.includes(preferredRoot))) return preferredRoot;
   return configuredRoots[0] || workspace.value?.cwd || "";
 });
-const gitInterestViewId = `git-pane-${crypto.randomUUID()}`;
-let currentGitInterest: { workspaceId: string; rootPath: string } | null = null;
-let gitInterestGeneration = 0;
-const stopGitInterestWatch = watch(
-  () => ({ workspaceId: props.workspaceId, rootPath: activeRootPath.value }),
-  (next) => {
-    const api = appStore.getApi?.();
-    const send = (active: boolean, item: { workspaceId: string; rootPath: string }) => {
-      if (!api) return;
-      void api
-        .gitInterest?.({
-          viewId: gitInterestViewId,
-          ...item,
-          scope: "detail",
-          active,
-          generation: ++gitInterestGeneration,
-        })
-        .catch(() => {});
-    };
-    if (
-      currentGitInterest &&
-      (currentGitInterest.workspaceId !== next.workspaceId || currentGitInterest.rootPath !== next.rootPath)
-    ) {
-      send(false, currentGitInterest);
-    }
-    currentGitInterest = next.workspaceId ? next : null;
-    if (currentGitInterest) send(true, currentGitInterest);
-  },
-  { immediate: true },
+useGitInterest(
+  "detail",
+  () => props.workspaceId,
+  () => activeRootPath.value,
 );
-onScopeDispose(() => {
-  stopGitInterestWatch();
-  if (currentGitInterest) {
-    const api = appStore.getApi?.();
-    void api
-      ?.gitInterest?.({
-        viewId: gitInterestViewId,
-        ...currentGitInterest,
-        scope: "detail",
-        active: false,
-        generation: ++gitInterestGeneration,
-      })
-      .catch(() => {});
-    currentGitInterest = null;
-  }
-});
 const allRootsSnapshots = computed(() => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const entry = appStore.getGitWorkspaceEntry(props.workspaceId) as any;

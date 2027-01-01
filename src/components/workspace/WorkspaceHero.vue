@@ -132,6 +132,7 @@ import { apiKey } from "../../types/keys.js";
 import { useAppStore } from "../../stores/app.js";
 import { useNotificationStore } from "../../stores/notifications.js";
 import { useNotificationInbox } from "../../composables/useNotificationInbox.js";
+import { useGitInterest } from "../../composables/useGitInterest.js";
 import { useAttentionBurst } from "../../composables/useAttentionBurst.js";
 import { safeColor } from "../../app/helpers.js";
 import { providerFromWorkspaceKind, REVIEW_PROVIDERS } from "../../../electron/shared/review-providers.js";
@@ -234,6 +235,12 @@ const activeWorkspace = computed(() => store.activeWorkspace);
 const activeProvider = computed(() => {
   const id = providerFromWorkspaceKind(activeWorkspace.value?.kind);
   return id ? REVIEW_PROVIDERS[id] : null;
+});
+// A remote terminal has no desktop window slot keeping its repository live.
+// Subscribe even before the first summary arrives, without opening a Git pane.
+useGitInterest("summary", () => {
+  const ws = activeWorkspace.value;
+  return store.isRemoteTransport && ws?.cwd && ws.kind !== "docker" && !activeProvider.value ? ws.id : "";
 });
 // The hero reads only light git fields (available/branch/dirty/dirtyCount), so
 // it pulls the summary — present for every workspace on the remote slim core

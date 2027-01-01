@@ -211,34 +211,61 @@ export function createRuntimeGitRefresh(ctx: RuntimeGitRefreshCtx) {
     for (const owner of gitInterestOwners.values()) ids.add(owner.workspaceId);
     return ids;
   }
+  let watchedSummaryRoots = new Map<string, string>();
   function syncInterestedGitWorkspaces() {
     if (typeof git.setInterestedWorkspaces !== "function") return;
     const syncGeneration = ++gitInterestSyncGeneration;
     const state = getState();
-    const activeIds = interestedGitWorkspaceIds(state);
-    const targets = state.workspaces
-      .filter((workspace) => activeIds.has(workspace.id) && workspace.kind !== "docker")
-      .map((workspace) => {
-        const roots = new Set(
-          [...gitInterestOwners.values()]
-            .filter((owner) => owner.workspaceId === workspace.id && owner.rootPath)
-            .map((owner) => owner.rootPath),
-        );
-        if (roots.size) return { ...workspace, gitRoots: [...roots] };
-        const workspaceHasOwner = [...gitInterestOwners.values()].some((owner) => owner.workspaceId === workspace.id);
-        if (!workspaceHasOwner) return workspace;
-        const configuredRoots = workspace.gitRoots || [];
-        const preferredRoot = workspace.activeRootPath || workspace.cwd;
-        const selectedRoot =
-          (preferredRoot && (!configuredRoots.length || configuredRoots.includes(preferredRoot)) && preferredRoot) ||
-          configuredRoots[0] ||
-          workspace.cwd;
-        return selectedRoot ? { ...workspace, cwd: selectedRoot, gitRoots: [selectedRoot] } : workspace;
-      });
     void Promise.resolve(git.registerWorkspaces?.(state.workspaces))
-      .then(() => {
+      .then(async () => {
         if (syncGeneration !== gitInterestSyncGeneration) return;
-        return git.setInterestedWorkspaces(targets);
+        const activeIds = interestedGitWorkspaceIds(state);
+        const summaryRoots = new Map<string, string>();
+        const targets = state.workspaces
+          .filter((workspace) => activeIds.has(workspace.id) && workspace.kind !== "docker")
+          .map((workspace) => {
+            const owners = [...gitInterestOwners.values()].filter((owner) => owner.workspaceId === workspace.id);
+            if (!owners.length) return workspace;
+            const configured = workspace.gitRoots || [];
+            const details = owners.filter((owner) => owner.scope === "detail");
+            const roots = new Set(owners.map((owner) => owner.rootPath).filter(Boolean));
+            if (details.length && !details.some((owner) => owner.rootPath)) {
+              const preferred = workspace.activeRootPath || workspace.cwd;
+              const selected =
+                (preferred && resolveGitRootPath(workspace, preferred)) || configured[0] || workspace.cwd;
+              if (selected) roots.add(selected);
+            }
+            if (owners.some((owner) => owner.scope === "summary" && !owner.rootPath)) {
+              // The header shows the primary snapshot, which can differ from a pane's selected root.
+              // Resolve it after registration has restored any persisted snapshots.
+              const primary = git.getSnapshot?.(workspace.id)?.rootPath;
+              const root = (primary && resolveGitRootPath(workspace, primary)) || configured[0] || workspace.cwd;
+              if (root) {
+                roots.add(root);
+                summaryRoots.set(workspace.id, root);
+              }
+              // A phone joining a desktop workspace must not narrow the desktop's watch set.
+              if (!details.length && state.windowSlots?.some((slot) => slot.activeWorkspaceId === workspace.id))
+                return workspace;
+            }
+            const gitRoots = [...roots];
+            return gitRoots.length
+              ? { ...workspace, cwd: gitRoots.length === 1 ? gitRoots[0] : workspace.cwd, gitRoots }
+              : workspace;
+          });
+        await git.setInterestedWorkspaces(targets);
+        if (syncGeneration !== gitInterestSyncGeneration) return;
+
+        // A watch only sees future writes. Close the gap since the last viewer left,
+        // even on a quick reconnect inside the cache TTL. Share the read across viewers.
+        const added = targets.flatMap((workspace) => {
+          const root = summaryRoots.get(workspace.id);
+          if (!root || watchedSummaryRoots.get(workspace.id) === root) return [];
+          git.invalidateSnapshotCache?.(workspace.id, root, "status");
+          return [{ ...workspace, cwd: root, gitRoots: [root] }];
+        });
+        watchedSummaryRoots = summaryRoots;
+        if (added.length) await git.refreshWorkspaces(added, { reason: "interest", priority: "background" });
       })
       .catch((err: unknown) => {
         log.warn("git interest update failed", { err: (err as Error)?.message || String(err) });
