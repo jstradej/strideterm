@@ -1,23 +1,37 @@
 <template>
-  <div class="search-sources" role="group" aria-label="Search in" @keydown="move">
+  <div class="search-header">
+    <div class="search-sources" role="group" aria-label="Search in" @keydown="move">
+      <button
+        v-for="source in sources"
+        :key="source.value"
+        type="button"
+        :disabled="disabled"
+        :tabindex="active === source.value ? 0 : -1"
+        :aria-pressed="active === source.value"
+        @click="emit('choose', source.value)"
+      >
+        {{ source.label }}
+      </button>
+    </div>
+    <!-- Keep Close after the query controls in the keyboard tab order. -->
+    <div class="search-header__query"><slot /></div>
     <button
-      v-for="source in sources"
-      :key="source.value"
       type="button"
-      :disabled="disabled"
-      :tabindex="active === source.value ? 0 : -1"
-      :aria-pressed="active === source.value"
-      @click="emit('choose', source.value)"
+      class="search-header__close"
+      :aria-label="closeLabel ?? 'Close'"
+      :disabled="closeDisabled"
+      @click="emit('close')"
     >
-      {{ source.label }}
+      <X :size="16" aria-hidden="true" />
     </button>
   </div>
 </template>
 <script setup lang="ts">
 import { computed, inject } from "vue";
+import { X } from "@lucide/vue";
 import { searchSourcesKey } from "../../app/quick-open.js";
-const props = defineProps<{ active: string; disabled?: boolean }>();
-const emit = defineEmits<{ choose: [source: string] }>();
+const props = defineProps<{ active: string; disabled?: boolean; closeLabel?: string; closeDisabled?: boolean }>();
+const emit = defineEmits<{ choose: [source: string]; close: [] }>();
 const injected = inject(searchSourcesKey, null);
 const sources = computed(() => injected?.value ?? []);
 function cycle(event: KeyboardEvent) {
@@ -50,24 +64,47 @@ function move(event: KeyboardEvent) {
 }
 </script>
 <style scoped>
+.search-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  flex: none;
+  padding-top: 8px;
+  --control-size: 30px;
+}
+.search-header__query {
+  grid-area: 2 / 1 / 3 / -1;
+}
+.search-header__close {
+  grid-area: 1 / 2;
+  display: grid;
+  place-items: center;
+  width: var(--control-size);
+  height: var(--control-size);
+  margin-right: 10px;
+}
 .search-sources {
   display: flex;
   align-items: center;
   gap: 3px;
   flex-wrap: wrap;
-  padding: 8px 10px 0;
+  padding: 0 5px 0 10px;
 }
-.search-sources button {
+.search-header button {
+  min-height: var(--control-size);
   font: inherit;
   font-size: 13px;
   border: 0;
   border-radius: 6px;
-  padding: 6px 11px;
+  padding: 0;
   background: transparent;
   color: var(--muted);
   cursor: pointer;
 }
-.search-sources button:hover {
+.search-sources button {
+  padding: 6px 11px;
+}
+.search-header button:enabled:hover {
   background: rgba(var(--tint), 0.07);
   color: var(--text);
 }
@@ -76,18 +113,24 @@ function move(event: KeyboardEvent) {
   color: var(--text);
   font-weight: 600;
 }
-.search-sources button:focus-visible {
+.search-header button:focus-visible {
   outline: 2px solid var(--accent);
 }
-@media (max-width: 540px) {
+@media (max-width: 540px), (pointer: coarse) {
+  .search-header {
+    padding-top: 4px;
+    --control-size: 40px;
+  }
+  .search-header__close {
+    margin-right: 5px;
+  }
   .search-sources {
-    padding: 4px 5px 0;
+    padding-inline: 5px;
     gap: 1px;
   }
   .search-sources button {
     font-size: 12px;
     padding: 4px 7px;
-    min-height: 40px;
   }
 }
 </style>

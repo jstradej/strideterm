@@ -93,31 +93,27 @@
             ref="searchSources"
             :active="issueProvider"
             :disabled="gitlabIssuePane?.busy || savingIssueState"
+            close-label="Close search"
+            :close-disabled="savingIssueState || gitlabIssuePane?.busy"
             @choose="chooseSource"
-          />
-          <div class="jira-header-search__query">
-            <Search :size="17" aria-hidden="true" />
-            <input
-              ref="inputRef"
-              v-model="text"
-              type="search"
-              :placeholder="`${searchLabel}…`"
-              :aria-label="searchLabel"
-              :readonly="savingIssueState || gitlabIssuePane?.busy"
-              autocomplete="off"
-              spellcheck="false"
-              @input="onInput"
-              @keydown="onKeydown"
-            />
-            <button
-              type="button"
-              aria-label="Close search"
-              :disabled="savingIssueState || gitlabIssuePane?.busy"
-              @click="dismissSearch"
-            >
-              <X :size="16" aria-hidden="true" />
-            </button>
-          </div>
+            @close="dismissSearch"
+          >
+            <div class="jira-header-search__query">
+              <Search :size="17" aria-hidden="true" />
+              <input
+                ref="inputRef"
+                v-model="text"
+                type="search"
+                :placeholder="`${searchLabel}…`"
+                :aria-label="searchLabel"
+                :readonly="savingIssueState || gitlabIssuePane?.busy"
+                autocomplete="off"
+                spellcheck="false"
+                @input="onInput"
+                @keydown="onKeydown"
+              />
+            </div>
+          </SearchSources>
         </template>
         <p v-if="githubPane && !githubConnections.length" class="jira-header-search__status">
           Enable a GitHub connection to search issues.
@@ -204,7 +200,7 @@
 </template>
 
 <script setup lang="ts">
-import { Search, X } from "@lucide/vue";
+import { Search } from "@lucide/vue";
 import SearchSources from "../common/SearchSources.vue";
 import { computed, onBeforeUnmount, onMounted, watch, provide } from "vue";
 import GitLabIssuesPane from "../workspace/GitLabIssuesPane.vue";

@@ -529,10 +529,25 @@ for (const width of [390, 1280]) {
         const group = page.getByRole("group", { name: "Search in", exact: true });
         const file = page.getByRole("combobox", { name: "Find file" });
         const sessions = page.getByRole("combobox", { name: "Search workspaces and tabs" });
+        const expectCloseOnFirstRow = async (label = "Close") => {
+          const dialog = page.getByRole("dialog").filter({ has: group });
+          const close = dialog.getByRole("button", { name: label, exact: true });
+          const firstTab = (await group.getByRole("button", { name: "Sessions", exact: true }).boundingBox())!;
+          const bounds = (await dialog.boundingBox())!;
+          const button = (await close.boundingBox())!;
+          expect(Math.abs(button.y + button.height / 2 - (firstTab.y + firstTab.height / 2))).toBeLessThan(2);
+          expect(bounds.x + bounds.width - (button.x + button.width)).toBeLessThanOrEqual(12);
+          if (width === 390) {
+            expect(button.width).toBeGreaterThanOrEqual(40);
+            expect(button.height).toBeGreaterThanOrEqual(40);
+          }
+        };
         await trigger.click();
         await expect(sessions).toBeFocused();
+        await expectCloseOnFirstRow();
         await group.getByRole("button", { name: "Files" }).click();
         await expect(file).toBeFocused();
+        await expectCloseOnFirstRow();
         await expect(group.getByRole("button")).toHaveText(["Sessions", "Files", "Jira", "GitHub", "GitLab", "Gitea"]);
         await file.fill("internal-only.ts");
         await expect.poll(() => actions).toEqual(["start"]);
@@ -551,6 +566,7 @@ for (const width of [390, 1280]) {
         await group.getByRole("button", { name: "Jira" }).click();
         const jira = page.getByRole("searchbox", { name: "Search Jira" });
         await expect(jira).toBeFocused();
+        await expectCloseOnFirstRow("Close search");
         await expect(jira).toHaveValue("");
         await expectSamePlace(".jira-header-search__panel--unified");
         await jira.fill("login");
@@ -608,6 +624,9 @@ for (const width of [390, 1280]) {
         await expect(group).toBeHidden();
         await trigger.click();
         await expect(sessions).toBeFocused();
+        await page.getByRole("button", { name: "Close", exact: true }).click();
+        await expect(group).toBeHidden();
+        await trigger.click();
         await group.getByRole("button", { name: "GitHub" }).click();
         await github.press("Escape");
         await expect(group).toBeHidden();

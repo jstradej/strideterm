@@ -722,16 +722,6 @@
 .jira-header-search__query input:focus {
   outline-color: var(--accent);
 }
-.jira-header-search__query button {
-  display: grid;
-  place-items: center;
-  background: transparent;
-  border: 0;
-  color: var(--muted);
-  cursor: pointer;
-  width: 36px;
-  height: 36px;
-}
 
 /* 16px keeps iOS from zooming into the focused field, like the search box above it. */
 @media (max-width: 768px), (max-height: 500px) {

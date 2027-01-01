@@ -7,42 +7,36 @@
     @click.self="close"
   >
     <section>
-      <SearchSources
-        v-if="hasOtherSources"
-        ref="searchSources"
-        active="files"
-        :disabled="opening"
-        @choose="switchSource"
-      />
-      <header>
-        <Search :size="17" />
-        <input
-          ref="input"
-          v-model="query"
-          maxlength="512"
-          autofocus
-          aria-label="Find file"
-          role="combobox"
-          aria-autocomplete="list"
-          aria-expanded="true"
-          aria-controls="quick-files"
-          :aria-activedescendant="matches.length ? 'quick-file-' + selected : undefined"
-          placeholder="File name or path  ·  :line:column"
-          autocomplete="off"
-          spellcheck="false"
-          @keydown="onKey"
-        />
-        <button
-          type="button"
-          title="Refresh files"
-          aria-label="Refresh files"
-          :disabled="!!completedPath || (!parsed.query && !browse) || opening"
-          @click="load"
-        >
-          <RefreshCw :size="14" />
-        </button>
-        <button type="button" aria-label="Close" @click="close"><X :size="16" /></button>
-      </header>
+      <SearchSources ref="searchSources" active="files" :disabled="opening" @choose="switchSource" @close="close">
+        <header>
+          <Search :size="17" />
+          <input
+            ref="input"
+            v-model="query"
+            maxlength="512"
+            autofocus
+            aria-label="Find file"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded="true"
+            aria-controls="quick-files"
+            :aria-activedescendant="matches.length ? 'quick-file-' + selected : undefined"
+            placeholder="File name or path  ·  :line:column"
+            autocomplete="off"
+            spellcheck="false"
+            @keydown="onKey"
+          />
+          <button
+            type="button"
+            title="Refresh files"
+            aria-label="Refresh files"
+            :disabled="!!completedPath || (!parsed.query && !browse) || opening"
+            @click="load"
+          >
+            <RefreshCw :size="14" />
+          </button>
+        </header>
+      </SearchSources>
       <div class="summary" role="status">
         <span :title="root">{{ label }}</span>
         <div v-if="!parsed.query" class="modes" role="group" aria-label="Show files">
@@ -145,17 +139,7 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onMounted, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { FILE_SEARCH_PAGE_SIZE as pageSize } from "../../../electron/shared/file-search.js";
-import {
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  ClipboardCopy,
-  CornerDownLeft,
-  File,
-  RefreshCw,
-  Search,
-  X,
-} from "@lucide/vue";
+import { Check, ChevronLeft, ChevronRight, ClipboardCopy, CornerDownLeft, File, RefreshCw, Search } from "@lucide/vue";
 import { apiKey } from "../../types/keys.js";
 import { useAppStore } from "../../stores/app.js";
 import SearchSources from "../common/SearchSources.vue";

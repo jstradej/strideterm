@@ -23,24 +23,24 @@
       @keydown.esc.stop.prevent="close"
       @keydown.tab.prevent="input?.focus()"
     >
-      <SearchSources ref="searchSources" active="sessions" :disabled="opening" @choose="switchSource" />
-      <header>
-        <Search :size="17" aria-hidden="true" />
-        <input
-          ref="input"
-          v-model="query"
-          role="combobox"
-          aria-controls="session-navigator-results"
-          aria-expanded="true"
-          :aria-activedescendant="allRows.length ? 'session-option-' + selected : undefined"
-          aria-label="Search workspaces and tabs"
-          placeholder="Workspace, tab, branch, agent…"
-          autocomplete="off"
-          spellcheck="false"
-          @keydown="onKeydown"
-        />
-        <button type="button" aria-label="Close" @click="close"><X :size="16" aria-hidden="true" /></button>
-      </header>
+      <SearchSources ref="searchSources" active="sessions" :disabled="opening" @choose="switchSource" @close="close">
+        <header>
+          <Search :size="17" aria-hidden="true" />
+          <input
+            ref="input"
+            v-model="query"
+            role="combobox"
+            aria-controls="session-navigator-results"
+            aria-expanded="true"
+            :aria-activedescendant="allRows.length ? 'session-option-' + selected : undefined"
+            aria-label="Search workspaces and tabs"
+            placeholder="Workspace, tab, branch, agent…"
+            autocomplete="off"
+            spellcheck="false"
+            @keydown="onKeydown"
+          />
+        </header>
+      </SearchSources>
       <div class="navigator__filters" role="group" aria-label="Show sessions">
         <button
           v-for="option in FILTERS"
@@ -167,7 +167,6 @@ import {
   Monitor,
   Search,
   SquareTerminal,
-  X,
 } from "@lucide/vue";
 import SearchSources from "../common/SearchSources.vue";
 import SessionPreview from "./SessionPreview.vue";
@@ -745,19 +744,6 @@ async function onKeydown(event: KeyboardEvent) {
 .navigator header svg {
   flex-shrink: 0;
 }
-.navigator header button {
-  display: grid;
-  place-items: center;
-  padding: 6px;
-  border: 0;
-  border-radius: 4px;
-  background: none;
-  color: var(--muted);
-  cursor: pointer;
-}
-.navigator header button:hover {
-  background: var(--border);
-}
 .navigator input {
   flex: 1;
   min-width: 0;
@@ -995,7 +981,6 @@ async function onKeydown(event: KeyboardEvent) {
   .navigator input {
     font-size: 16px;
   }
-  .navigator header button,
   .navigator__filters button,
   .navigator__results button {
     min-height: 40px;
