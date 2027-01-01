@@ -47,7 +47,16 @@ test.describe("Settings in a remote mobile WebView", () => {
     await expect(picker).toBeVisible();
     await picker.click();
     const listbox = page.getByRole("listbox", { name: "Settings section" });
-    const sections = ["Appearance", "Terminal", "Automations", "About"];
+    const sections = [
+      "Appearance",
+      "Terminal",
+      "Git",
+      "Tab templates",
+      "Notifications",
+      "Agent hooks",
+      "Automations",
+      "About",
+    ];
     await expect(listbox.getByRole("option")).toHaveText(sections);
     await listbox.getByRole("option", { name: "Automations", exact: true }).click();
     await expect(page.getByRole("button", { name: "Pause automations" })).toBeVisible();
